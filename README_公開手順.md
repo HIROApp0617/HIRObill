@@ -1,16 +1,16 @@
-# HIRObill v2.7 公開・運用手順書
+# HIRObill v2.7.1 公開・運用手順書
 
 ## 同梱ファイル（全18ファイル）
-- `index.html` : HIRObill v2.7 アプリ本体（AI OCR高精度化［画像自動最適化・回転反映・PDF対応・構造化JSON・最新モデル自動切替・和暦/8%10%税区分/インボイス番号/支払方法自動判定・詳細エラー診断・接続テスト］・管理者PINログイン直後からフル利用可能・ユーザーID別データ完全分離・アプリ利用承認制・自動ログイン・停止/削除時の自動ログアウト・マルチデバイス同期・CSV/Excel出力）
+- `index.html` : HIRObill v2.7.1 アプリ本体（AI OCR高精度化［画像自動最適化・回転反映・PDF対応・構造化JSON・最新モデル自動切替・和暦/8%10%税区分/インボイス番号/支払方法自動判定・詳細エラー診断・接続テスト］・管理者PINログイン直後からフル利用可能・ユーザーID別データ完全分離・アプリ利用承認制・自動ログイン・停止/削除時の自動ログアウト・マルチデバイス同期・CSV/Excel出力）
 - `firebase-config.js` : Firebase Realtime Database 自動接続設定済みファイル
 - `firebase-config.example.js` : Firebase接続設定テンプレート
-- `manifest.json` / `sw.js` : PWA・オフライン対応＆最新ファイル優先取得（Network-First / v2.7.0）
+- `manifest.json` / `sw.js` : PWA・オフライン対応＆最新ファイル優先取得（Network-First / v2.7.1）
 - `icon-192.png` / `icon-512.png` / `apple-touch-icon.png` : HIROシリーズ統一アイコン
 - `docs/` : 設計・要件定義仕様書一式
 
 ## 1. GitHub Pages 公開・更新手順
 1. GitHubリポジトリ（例：`hirobill`）にこのZIPの中身をすべてアップロード（既存ファイルは上書き）し、**Commit changes** を実行します。
-2. 1〜2分後にPC・タブレット・スマホでHIRObillを開き直すと v2.7 が反映されます（ホーム画面アプリに古い表示が残る場合は一度アプリを完全終了して開き直してください）。
+2. 1〜2分後にPC・タブレット・スマホでHIRObillを開き直すと v2.7.1 が反映されます（ホーム画面アプリに古い表示が残る場合は一度アプリを完全終了して開き直してください）。
 
 ## 2. AI OCR（写真・PDF自動読み取り）の設定と確認
 1. 「設定」タブの **「Gemini APIキー」** に Google AI Studio のAPIキー（`AQ...` または `AIza...`）を入力します。
