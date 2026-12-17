@@ -286,6 +286,40 @@
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
 
+  /* Batch Import Modal UI */
+  .batch-bar-wrap {
+    width: 100%; height: 12px; background: #E2E8F0; border-radius: 999px;
+    overflow: hidden; margin: 8px 0 10px;
+  }
+  .batch-bar-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--navy-mid), var(--gold-bright));
+    transition: width 0.25s ease;
+  }
+  .batch-stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px;
+  }
+  .batch-stat {
+    background: #F8FAFC; border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 4px; text-align: center;
+  }
+  .batch-stat .k { font-size: 10px; color: var(--muted); font-weight: 700; }
+  .batch-stat .v { font-size: 15px; font-weight: 800; color: var(--navy); }
+  .batch-list {
+    max-height: 46vh; overflow-y: auto; border: 1px solid var(--border);
+    border-radius: 12px; padding: 6px; background: #F8FAFC;
+  }
+  .batch-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; background: var(--white); border: 1px solid var(--border);
+    border-radius: 9px; margin-bottom: 6px; font-size: 12px;
+  }
+  .batch-row.clickable { cursor: pointer; }
+  .batch-row.clickable:hover { border-color: var(--gold-bright); }
+  .batch-row-main { min-width: 0; flex: 1; }
+  .batch-row-name { font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .batch-row-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
   #toast {
     position: fixed; top: calc(66px + var(--safe-top)); left: 50%; transform: translateX(-50%);
     background: var(--navy); color: #fff; padding: 10px 18px; border-radius: 999px;
@@ -404,11 +438,11 @@
             <span class="ico">📷</span><span class="lbl">カメラで領収書を撮影</span>
           </div>
           <div class="action-tile" onclick="triggerFile()">
-            <span class="ico">📁</span><span class="lbl">画像・PDFから取り込み</span>
+            <span class="ico">📁</span><span class="lbl">画像・PDF一括取込（複数OK）</span>
           </div>
         </div>
         <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="handleFileSelected(event)">
-        <input type="file" id="fileInput" accept="image/*,application/pdf" style="display:none" onchange="handleFileSelected(event)">
+        <input type="file" id="fileInput" accept="image/*,application/pdf" multiple style="display:none" onchange="handleFileSelected(event)">
 
         <div class="kpi-grid">
           <div class="kpi-card navy-accent">
@@ -476,7 +510,10 @@
         <div class="card">
           <div class="card-head">
             <h2 class="card-title">領収書・請求書一覧</h2>
-            <button id="listNewBtn" class="btn btn-gold btn-sm" onclick="openEditor()">＋ 新規登録</button>
+            <div id="listNewBtn" style="display:flex;gap:6px;">
+              <button class="btn btn-outline btn-sm" onclick="triggerFile()">📁 一括取込</button>
+              <button class="btn btn-gold btn-sm" onclick="openEditor()">＋ 新規登録</button>
+            </div>
           </div>
           <div class="form-grid" style="margin-bottom:12px;">
             <input type="text" id="searchQuery" placeholder="店舗名・摘要・金額・インボイス番号で検索..." oninput="renderList()" style="padding:9px 11px;border:1.5px solid var(--border);border-radius:10px;font-size:14px;">
@@ -636,6 +673,23 @@
                 <select id="cfgAutoOcr">
                   <option value="true">ON（撮影後すぐ自動読取）</option>
                   <option value="false">OFF（ボタンを押した時だけ）</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>一括読込の並列数（高速化）</label>
+                <select id="cfgBatchConcurrency">
+                  <option value="2">2並列（4G回線・安定重視）</option>
+                  <option value="4">4並列（バランス・おすすめ）</option>
+                  <option value="6">6並列（Wi-Fi / PC・爆速）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>一括取込をすべて「要確認」にする</label>
+                <select id="cfgBatchForceReview">
+                  <option value="false">OFF（正常読取は自動で確定済）</option>
+                  <option value="true">ON（全件を要確認で保存）</option>
                 </select>
               </div>
             </div>
@@ -824,6 +878,37 @@
   </div>
 </div>
 
+<!-- Batch Import & AI OCR Modal -->
+<div id="batchModal" class="modal-backdrop">
+  <div class="modal-sheet" style="max-width:680px;">
+    <div class="card-head" style="margin-bottom:8px;">
+      <h2 class="card-title">📚 領収書 まとめて一括読み込み</h2>
+      <button type="button" id="batchCloseTopBtn" class="btn btn-outline btn-sm" onclick="closeBatchModal()">✕ 閉じる</button>
+    </div>
+    <div id="batchProgressText" style="font-size:13px;font-weight:700;color:var(--navy);">準備中...</div>
+    <div class="batch-bar-wrap"><div id="batchProgressFill" class="batch-bar-fill"></div></div>
+
+    <div class="batch-stats">
+      <div class="batch-stat"><div class="k">完了</div><div class="v num" id="bStatOk" style="color:var(--success);">0</div></div>
+      <div class="batch-stat"><div class="k">要確認</div><div class="v num" id="bStatReview" style="color:#B45309;">0</div></div>
+      <div class="batch-stat"><div class="k">重複除外</div><div class="v num" id="bStatDup" style="color:var(--muted);">0</div></div>
+      <div class="batch-stat"><div class="k">エラー</div><div class="v num" id="bStatErr" style="color:var(--danger);">0</div></div>
+    </div>
+
+    <div id="batchHint" class="hint" style="margin-bottom:8px;">
+      ※処理が終わった領収書から順次自動保存されます。完了後は各行をタップして内容確認・修正できます。
+    </div>
+
+    <div id="batchResultsList" class="batch-list"></div>
+
+    <div id="batchActions" style="display:flex;gap:8px;margin-top:12px;">
+      <button type="button" id="batchCancelBtn" class="btn btn-danger btn-block" onclick="cancelBatchImport()">⏹ ここで中断する（処理済は保存）</button>
+      <button type="button" id="batchReviewBtn" class="btn btn-outline" style="display:none;flex:1;" onclick="closeBatchAndReview()">⚠️ 要確認だけを見る</button>
+      <button type="button" id="batchDoneBtn" class="btn btn-gold" style="display:none;flex:1;" onclick="closeBatchAndList()">✓ 完了して一覧を見る</button>
+    </div>
+  </div>
+</div>
+
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
@@ -868,6 +953,8 @@ function loadSystemConfig() {
         ocrModel: parsed.ocrModel || 'auto',
         lastWorkingModel: parsed.lastWorkingModel || '',
         autoOcr: parsed.autoOcr !== false,
+        batchConcurrency: [2, 4, 6].includes(Number(parsed.batchConcurrency)) ? Number(parsed.batchConcurrency) : 4,
+        batchForceReview: parsed.batchForceReview === true,
         firebaseUrl: parsed.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '',
         webhookUrl: parsed.webhookUrl || '',
         apiToken: parsed.apiToken || ''
@@ -879,6 +966,8 @@ function loadSystemConfig() {
     ocrModel: 'auto',
     lastWorkingModel: '',
     autoOcr: true,
+    batchConcurrency: 4,
+    batchForceReview: false,
     firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
     webhookUrl: '',
     apiToken: ''
@@ -1473,6 +1562,9 @@ function logout(reasonMsg = '') {
   closeEditor();
   const notifModal = document.getElementById('notifModal');
   if (notifModal) notifModal.classList.remove('open');
+  batchCancelled = true;
+  const batchModal = document.getElementById('batchModal');
+  if (batchModal) batchModal.classList.remove('open');
   const pinEl = document.getElementById('adminPinInput');
   if (pinEl) pinEl.value = '';
   const pwEl = document.getElementById('loginPw');
@@ -1948,10 +2040,38 @@ async function computeSHA256(buf) {
   return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function sleepMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 async function handleFileSelected(e) {
-  const file = e.target.files[0];
+  if (isViewer()) {
+    e.target.value = '';
+    toast('閲覧のみモードのため取り込みできません');
+    return;
+  }
+  const files = Array.from(e.target.files || []);
   e.target.value = '';
-  if (!file) return;
+  if (!files.length) return;
+
+  // 2枚以上選択された場合は一括読み込み＆自動AI OCRモードを起動
+  if (files.length >= 2) {
+    if (document.getElementById('editorModal').classList.contains('open')) closeEditor();
+    await startBatchImport(files);
+    return;
+  }
+
+  // 1枚選択時は従来の即時編集モーダル
+  const file = files[0];
   const fileHash = await computeSHA256(await file.arrayBuffer());
   if (!document.getElementById('editorModal').classList.contains('open')) await openEditor();
 
@@ -1965,9 +2085,8 @@ async function handleFileSelected(e) {
   } else {
     dupBox.style.display = 'none';
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-    currentImageData = reader.result;
+  try {
+    currentImageData = await readFileAsDataURL(file);
     showPreview(currentImageData);
     setOcrStatus('', '');
     const hasKey = Boolean(sanitizeApiKey(sysCfg.geminiKey));
@@ -1977,8 +2096,467 @@ async function handleFileSelected(e) {
     } else {
       toast(file.type === 'application/pdf' ? 'PDFを読み込みました' : '画像を読み込みました');
     }
+  } catch (err) {
+    toast('ファイルの読み込みに失敗しました');
+  }
+}
+
+// ===== Batch Multi-Photo Import & Parallel AI OCR Engine (50+ photos supported) =====
+let batchRunning = false;
+let batchCancelled = false;
+let batchItems = [];
+
+function cancelBatchImport() {
+  if (!batchRunning) return;
+  batchCancelled = true;
+  const btn = document.getElementById('batchCancelBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 中断処理中...'; }
+}
+
+function closeBatchModal() {
+  if (batchRunning) {
+    if (!confirm('読み込み処理中です。中断して閉じますか？（処理済みの領収書は保存されています）')) return;
+    batchCancelled = true;
+  }
+  document.getElementById('batchModal').classList.remove('open');
+}
+
+function closeBatchAndList() {
+  document.getElementById('batchModal').classList.remove('open');
+  switchTab('list');
+}
+
+function closeBatchAndReview() {
+  document.getElementById('batchModal').classList.remove('open');
+  filterToReview();
+}
+
+function openBatchItemEditor(recId) {
+  if (batchRunning) { toast('処理完了後にタップして編集できます'); return; }
+  document.getElementById('batchModal').classList.remove('open');
+  openEditor(recId);
+}
+
+function renderBatchModalUI(total, doneCount, startedAt) {
+  const okCnt = batchItems.filter(x => x.status === 'ok').length;
+  const revCnt = batchItems.filter(x => x.status === 'review').length;
+  const dupCnt = batchItems.filter(x => x.status === 'dup').length;
+  const errCnt = batchItems.filter(x => x.status === 'err').length;
+
+  document.getElementById('bStatOk').textContent = okCnt;
+  document.getElementById('bStatReview').textContent = revCnt;
+  document.getElementById('bStatDup').textContent = dupCnt;
+  document.getElementById('bStatErr').textContent = errCnt;
+
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  document.getElementById('batchProgressFill').style.width = pct + '%';
+
+  const elapsedSec = (performance.now() - startedAt) / 1000;
+  let progText = '';
+  if (batchRunning) {
+    let etaTxt = '';
+    if (doneCount >= 2 && doneCount < total) {
+      const remSec = Math.max(1, Math.round((elapsedSec / doneCount) * (total - doneCount)));
+      etaTxt = `（残り約${remSec}秒）`;
+    }
+    progText = `⚡ ${doneCount} / ${total} 枚 処理中... ${pct}% ${etaTxt}`;
+  } else if (batchCancelled) {
+    progText = `⏹ 中断しました（${doneCount} / ${total} 枚まで処理・${elapsedSec.toFixed(1)}秒）`;
+  } else {
+    progText = `✓ すべて完了！（${total}枚 / ${elapsedSec.toFixed(1)}秒）`;
+  }
+  document.getElementById('batchProgressText').textContent = progText;
+
+  const badgeMap = {
+    pending: '<span class="badge badge-navy">待機中</span>',
+    working: '<span class="badge badge-gold">⚡ 読取中</span>',
+    waiting: '<span class="badge badge-gold">⏳ 待機中</span>',
+    ok: '<span class="badge badge-ok">✓ 完了</span>',
+    review: '<span class="badge badge-gold">⚠️ 要確認</span>',
+    dup: '<span class="badge" style="background:#E2E8F0;color:#475569;">⏭ 重複</span>',
+    err: '<span class="badge badge-warn">✕ エラー</span>'
   };
-  reader.readAsDataURL(file);
+
+  document.getElementById('batchResultsList').innerHTML = batchItems.map((it, i) => {
+    const clickAttr = it.recId ? `onclick="openBatchItemEditor('${escapeHtml(it.recId)}')"` : '';
+    const clickCls = it.recId ? ' clickable' : '';
+    return `<div class="batch-row${clickCls}" ${clickAttr}>
+      <div class="batch-row-main">
+        <div class="batch-row-name">${i + 1}. ${escapeHtml(it.title || it.fileName)}</div>
+        <div class="batch-row-sub">${escapeHtml(it.detail || it.fileName)}</div>
+      </div>
+      <div>${badgeMap[it.status] || ''}</div>
+    </div>`;
+  }).join('');
+}
+
+async function runOcrForBatchItem(apiKey, payload, onWait) {
+  const catList = state.categories.join('|');
+  const prompt = `日本の領収書・請求書からJSON抽出。
+- date: 西暦YYYY-MM-DD(和暦変換: R6=2024,R7=2025,R8=2026。不明は"")
+- store: 店舗/発行元名
+- amount: 最終支払合計(税込整数。小計・お預り・お釣りは除外)
+- amt10: 10%税込対象額(整数。8%記載なければamountと同額)
+- amt8: 8%軽減税込対象額(整数。なければ0。amt10+amt8=amount)
+- invoiceNo: T+数字13桁(ハイフン無。なければ"")
+- payment: 現金|クレジットカード|普通預金|未払金|事業主借|立替金
+- category: ${catList} から1つ
+- memo: 品目要約(20字以内)`;
+
+  const responseSchema = {
+    type: 'OBJECT',
+    properties: {
+      date: { type: 'STRING' },
+      store: { type: 'STRING' },
+      amount: { type: 'INTEGER' },
+      amt10: { type: 'INTEGER' },
+      amt8: { type: 'INTEGER' },
+      invoiceNo: { type: 'STRING' },
+      payment: { type: 'STRING' },
+      category: { type: 'STRING' },
+      memo: { type: 'STRING' }
+    },
+    required: ['date', 'store', 'amount', 'amt10', 'amt8', 'invoiceNo', 'payment', 'category', 'memo']
+  };
+
+  const parts = [
+    { inline_data: { mime_type: payload.mimeType, data: payload.base64 } },
+    { text: prompt }
+  ];
+
+  let models = getOcrModelList();
+  let lastErrorText = '';
+  let hitRateLimit = false;
+  let discoveredTried = false;
+
+  for (let idx = 0; idx < models.length; idx++) {
+    if (batchCancelled) throw new Error('中断されました');
+    const model = models[idx];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await callGeminiWithFastConfig(apiKey, model, parts, responseSchema);
+      if (r.ok) {
+        const txt = extractResponseText(r.data);
+        try {
+          const parsed = parseJsonFromModelText(txt);
+          if (sysCfg.lastWorkingModel !== model) {
+            sysCfg.lastWorkingModel = model;
+            saveSystemConfig();
+          }
+          return { parsed, model, hitRateLimit };
+        } catch (parseErr) {
+          lastErrorText = `形式エラー（${model}）`;
+          break;
+        }
+      }
+      const apiMsg = r.data?.error?.message || '';
+      lastErrorText = formatGeminiError(r.status, apiMsg);
+      if (r.status === 401 || r.status === 403) {
+        throw new Error(lastErrorText);
+      }
+      if (r.status === 429) {
+        hitRateLimit = true;
+        if (attempt < 2) {
+          const waitSec = attempt === 0 ? 4 : 9;
+          if (onWait) onWait(waitSec);
+          for (let s = 0; s < waitSec * 2; s++) {
+            if (batchCancelled) throw new Error('中断されました');
+            await sleepMs(500);
+          }
+          continue;
+        }
+        break;
+      }
+      if (r.status === 404 && sysCfg.lastWorkingModel === model) {
+        sysCfg.lastWorkingModel = '';
+        saveSystemConfig();
+      }
+      if (r.status === 404 && !discoveredTried && idx === models.length - 1) {
+        discoveredTried = true;
+        const found = await discoverAvailableGeminiModels(apiKey);
+        found.forEach(m => { if (!models.includes(m)) models.push(m); });
+      }
+      break;
+    }
+  }
+  throw new Error(lastErrorText || 'AI読み取りに失敗しました');
+}
+
+function buildNormalizedReceiptFromOcr(id, fileHash, parsed, fileName, forceReview = false) {
+  const today = new Date().toISOString().slice(0, 10);
+  const date = normalizeOcrDate(parsed?.date);
+  const store = String(parsed?.store || '').trim();
+  let amount = parseOcrAmount(parsed?.amount);
+  let amt10 = parseOcrAmount(parsed?.amt10);
+  let amt8 = parseOcrAmount(parsed?.amt8);
+  if (amount === 0 && (amt10 + amt8) > 0) amount = amt10 + amt8;
+  if (amount > 0) {
+    if (amt10 === 0 && amt8 === 0) amt10 = amount;
+    else if (amt10 + amt8 !== amount) {
+      if (amt8 > 0 && amt8 <= amount) amt10 = amount - amt8;
+      else { amt10 = amount; amt8 = 0; }
+    }
+  }
+  let invoiceNo = normalizeInvoiceNo(parsed?.invoiceNo);
+  const payment = normalizePaymentMethod(parsed?.payment) || '現金';
+  let category = state.categories.includes(parsed?.category) ? parsed.category : (state.categories[0] || '雑費');
+  const memo = String(parsed?.memo || '').trim();
+
+  if (store) {
+    if (!invoiceNo && state.storeInvoices && state.storeInvoices[store]) invoiceNo = state.storeInvoices[store];
+    for (const [kw, learnedCat] of Object.entries(state.storeRules || {})) {
+      if (store.includes(kw) && state.categories.includes(learnedCat)) { category = learnedCat; break; }
+    }
+  }
+
+  const missing = [];
+  if (!date) missing.push('日付');
+  if (!store) missing.push('店舗名');
+  if (amount <= 0) missing.push('金額');
+
+  return {
+    rec: {
+      id,
+      date: date || today,
+      store: store || `要確認(${fileName.slice(0, 18)})`,
+      amount,
+      amt10,
+      amt8,
+      invoiceNo,
+      payment,
+      category,
+      status: (forceReview || missing.length) ? 'review' : 'confirmed',
+      memo,
+      splits: [],
+      fileHash,
+      hasImage: true,
+      updatedAt: new Date().toISOString()
+    },
+    missing
+  };
+}
+
+async function startBatchImport(files) {
+  if (batchRunning) { toast('現在一括読み込みを実行中です'); return; }
+  batchRunning = true;
+  batchCancelled = false;
+
+  const total = files.length;
+  const startedAt = performance.now();
+  const apiKey = sanitizeApiKey(sysCfg.geminiKey);
+  const doOcr = Boolean(apiKey && sysCfg.autoOcr !== false);
+  const targetConcurrency = [2, 4, 6].includes(Number(sysCfg.batchConcurrency)) ? Number(sysCfg.batchConcurrency) : 4;
+  const forceReview = Boolean(sysCfg.batchForceReview);
+
+  batchItems = files.map(f => ({
+    fileName: f.name || '領収書画像',
+    title: f.name || '領収書画像',
+    detail: '処理待ち...',
+    status: 'pending',
+    recId: null
+  }));
+
+  document.getElementById('batchCancelBtn').style.display = 'inline-flex';
+  document.getElementById('batchCancelBtn').disabled = false;
+  document.getElementById('batchCancelBtn').textContent = '⏹ ここで中断する（処理済は保存）';
+  document.getElementById('batchReviewBtn').style.display = 'none';
+  document.getElementById('batchDoneBtn').style.display = 'none';
+  const modeNote = forceReview ? '全件「要確認」保存ON' : '読取OKは自動確定';
+  document.getElementById('batchHint').textContent = doOcr
+    ? `選択された ${total} 枚を【${targetConcurrency}並列・${modeNote}】で処理中（画像軽量化はiPhoneメモリ保護のため順次実行）。`
+    : `選択された ${total} 枚を「要確認」として一括保存しています（Gemini APIキー設定でAI自動読取が有効になります）。`;
+  document.getElementById('batchModal').classList.add('open');
+
+  let doneCount = 0;
+  let savedSinceCloudSync = 0;
+  let activeLimit = doOcr ? targetConcurrency : 1;
+  let consecutiveOk = 0;
+  let cooldownUntil = 0;
+  const seenHashes = new Set(state.receipts.map(r => r.fileHash).filter(Boolean));
+  const ownerId = getActiveDataOwnerId();
+
+  // Promise mutex: serialize heavy image decoding/canvas resizing to prevent iPhone Safari OOM crashes even at 6 parallel API workers
+  let prepQueue = Promise.resolve();
+  function runSerializedPrep(taskFn) {
+    const next = prepQueue.then(taskFn, taskFn);
+    prepQueue = next.catch(() => {});
+    return next;
+  }
+
+  renderBatchModalUI(total, doneCount, startedAt);
+
+  let nextIdx = 0;
+  const maxWorkers = doOcr ? targetConcurrency : 1;
+
+  async function processOne(i) {
+    const file = files[i];
+    const item = batchItems[i];
+    item.status = 'working';
+    item.detail = '画像を最適化しています...';
+    renderBatchModalUI(total, doneCount, startedAt);
+
+    try {
+      // Step 1: Serialized hash + duplicate check + image resize + local DB save (low peak RAM on iPhone)
+      const prep = await runSerializedPrep(async () => {
+        if (batchCancelled) return { cancelled: true };
+        const buf = await file.arrayBuffer();
+        const fileHash = await computeSHA256(buf);
+        if (seenHashes.has(fileHash)) return { duplicate: true };
+        seenHashes.add(fileHash);
+
+        const dataUrl = await readFileAsDataURL(file);
+        const id = 'RB-' + Date.now() + '-' + String(i).padStart(3, '0');
+        let ocrPayload = null;
+        let storedDataUrl = dataUrl;
+        if (dataUrl.startsWith('data:image')) {
+          ocrPayload = await prepareOCRPayload(dataUrl, 0);
+          storedDataUrl = 'data:image/jpeg;base64,' + ocrPayload.base64;
+        } else if (dataUrl.startsWith('data:application/pdf')) {
+          ocrPayload = { mimeType: 'application/pdf', base64: dataUrl.split(',')[1] || '' };
+        }
+        await saveImageToDB(id, storedDataUrl);
+        syncImageToCloud(id, storedDataUrl);
+        return { id, fileHash, ocrPayload };
+      });
+
+      if (prep.cancelled) return;
+      if (prep.duplicate) {
+        item.status = 'dup';
+        item.detail = '登録済みと完全一致のためスキップしました';
+        doneCount++;
+        renderBatchModalUI(total, doneCount, startedAt);
+        return;
+      }
+
+      const { id, fileHash, ocrPayload } = prep;
+      let recObj = null;
+      let missing = [];
+      let ocrErrNote = '';
+
+      // Step 2: Parallel AI OCR call with adaptive rate-limit control
+      if (doOcr && ocrPayload && ocrPayload.base64) {
+        while (!batchCancelled && Date.now() < cooldownUntil) {
+          await sleepMs(300);
+        }
+        if (batchCancelled) {
+          deleteImageFromDB(id);
+          return;
+        }
+        item.detail = `⚡ AI OCRで項目を抽出中（${activeLimit}並列）...`;
+        renderBatchModalUI(total, doneCount, startedAt);
+        try {
+          const ocrRes = await runOcrForBatchItem(apiKey, ocrPayload, (waitSec) => {
+            // Adaptive step-down on 429 rate limit
+            consecutiveOk = 0;
+            activeLimit = Math.max(1, Math.floor(activeLimit / 2));
+            cooldownUntil = Math.max(cooldownUntil, Date.now() + 2500);
+            item.status = 'waiting';
+            item.detail = `⏳ API制限のため ${waitSec}秒待機・${activeLimit}並列へ自動調整中...`;
+            renderBatchModalUI(total, doneCount, startedAt);
+          });
+          if (ocrRes.hitRateLimit) {
+            consecutiveOk = 0;
+          } else {
+            consecutiveOk++;
+            // Gradually recover concurrency after 6 consecutive clean responses
+            if (activeLimit < targetConcurrency && consecutiveOk >= 6) {
+              activeLimit = Math.min(targetConcurrency, activeLimit + 1);
+              consecutiveOk = 0;
+            }
+          }
+          const built = buildNormalizedReceiptFromOcr(id, fileHash, ocrRes.parsed, item.fileName, forceReview);
+          recObj = built.rec;
+          missing = built.missing;
+        } catch (ocrErr) {
+          if (batchCancelled) {
+            deleteImageFromDB(id);
+            return;
+          }
+          ocrErrNote = ocrErr?.message || 'OCRエラー';
+          const built = buildNormalizedReceiptFromOcr(id, fileHash, {}, item.fileName, true);
+          recObj = built.rec;
+          missing = ['AI読取失敗'];
+        }
+      } else {
+        const built = buildNormalizedReceiptFromOcr(id, fileHash, {}, item.fileName, true);
+        recObj = built.rec;
+        missing = ['未読取'];
+      }
+
+      if (recObj.store && !recObj.store.startsWith('要確認(') && recObj.store.length >= 2) {
+        state.storeRules[recObj.store] = recObj.category;
+        if (/^T\d{13}$/.test(recObj.invoiceNo)) state.storeInvoices[recObj.store] = recObj.invoiceNo;
+      }
+
+      state.receipts.push(recObj);
+      saveState(false);
+      savedSinceCloudSync++;
+
+      item.recId = recObj.id;
+      item.title = `${recObj.store}（¥${Number(recObj.amount || 0).toLocaleString()}）`;
+      if (ocrErrNote) {
+        item.status = 'err';
+        item.detail = `画像は「要確認」で保存済 / ${ocrErrNote}`;
+      } else if (missing.length) {
+        item.status = 'review';
+        item.detail = `${recObj.date} / ${recObj.category} / 要確認: ${missing.join('・')}`;
+      } else if (forceReview) {
+        item.status = 'review';
+        item.detail = `${recObj.date} / ${recObj.category}${recObj.invoiceNo ? ' / 適格あり' : ''} / 目視確認待ち`;
+      } else {
+        item.status = 'ok';
+        item.detail = `${recObj.date} / ${recObj.category}${recObj.invoiceNo ? ' / 適格あり' : ''}`;
+      }
+
+      if (savedSinceCloudSync >= 5) {
+        savedSinceCloudSync = 0;
+        if (ownerId && canEditActiveData()) pushUserStateToCloud(ownerId, state);
+      }
+    } catch (err) {
+      item.status = 'err';
+      item.detail = (err && err.message) ? err.message : '読み込みに失敗しました';
+    }
+
+    doneCount++;
+    renderBatchModalUI(total, doneCount, startedAt);
+  }
+
+  async function workerLoop(workerId) {
+    while (!batchCancelled) {
+      // Wait briefly if this worker exceeds the current adaptive activeLimit
+      while (!batchCancelled && workerId >= activeLimit && nextIdx < total) {
+        await sleepMs(600);
+      }
+      if (batchCancelled) return;
+      const idx = nextIdx++;
+      if (idx >= total) return;
+      await processOne(idx);
+    }
+  }
+
+  const workers = [];
+  for (let w = 0; w < Math.min(maxWorkers, total); w++) {
+    workers.push(workerLoop(w));
+  }
+  await Promise.all(workers);
+
+  batchRunning = false;
+  const okCnt = batchItems.filter(x => x.status === 'ok').length;
+  const revCnt = batchItems.filter(x => x.status === 'review' || x.status === 'err').length;
+  const dupCnt = batchItems.filter(x => x.status === 'dup').length;
+
+  if (okCnt + revCnt > 0) {
+    addAuditLog('BATCH_CREATE', `一括取り込み(${targetConcurrency}並列): 確定${okCnt}件 / 要確認${revCnt}件 / 重複除外${dupCnt}件`);
+    addNotification('一括読み込み完了', `合計${okCnt + revCnt}件を登録しました（確定${okCnt} / 要確認${revCnt}）`);
+    saveState(true);
+    populateFYSelect();
+    renderAll();
+  }
+
+  document.getElementById('batchCancelBtn').style.display = 'none';
+  document.getElementById('batchDoneBtn').style.display = 'inline-flex';
+  if (revCnt > 0) document.getElementById('batchReviewBtn').style.display = 'inline-flex';
+  renderBatchModalUI(total, doneCount, startedAt);
+  toast(`一括読み込み完了（登録 ${okCnt + revCnt} 件）`);
 }
 
 function showPreview(dataUrl) {
@@ -2885,6 +3463,8 @@ function renderSettings() {
   const savedM = sysCfg.ocrModel || 'auto';
   modelSel.value = [...modelSel.options].some(o => o.value === savedM) ? savedM : 'auto';
   document.getElementById('cfgAutoOcr').value = sysCfg.autoOcr === false ? 'false' : 'true';
+  document.getElementById('cfgBatchConcurrency').value = String([2, 4, 6].includes(Number(sysCfg.batchConcurrency)) ? Number(sysCfg.batchConcurrency) : 4);
+  document.getElementById('cfgBatchForceReview').value = sysCfg.batchForceReview ? 'true' : 'false';
   document.getElementById('cfgPin').value = '';
 
   // Admin: App usage approval only + Target user selector (view-only vs editable for admin)
@@ -2972,6 +3552,9 @@ async function saveSystemSettings() {
   sysCfg.geminiKey = newKey;
   sysCfg.ocrModel = newModel;
   sysCfg.autoOcr = document.getElementById('cfgAutoOcr').value !== 'false';
+  const bcVal = Number(document.getElementById('cfgBatchConcurrency').value);
+  sysCfg.batchConcurrency = [2, 4, 6].includes(bcVal) ? bcVal : 4;
+  sysCfg.batchForceReview = document.getElementById('cfgBatchForceReview').value === 'true';
   if (isAdminUser()) {
     sysCfg.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
     const newPin = document.getElementById('cfgPin').value.trim();
