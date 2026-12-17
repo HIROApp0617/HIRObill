@@ -1119,6 +1119,24 @@ async function pullUserStateFromCloud(userId) {
   }
 }
 
+function verifyMemberSessionStillApproved() {
+  if (!session || session.role === 'admin') return true;
+  const u = registry && registry.users ? registry.users[session.id] : null;
+  if (!u) {
+    logout('このアカウントは管理者によって削除されました');
+    return false;
+  }
+  if (u.status === 'suspended') {
+    logout('このアカウントは利用停止中です');
+    return false;
+  }
+  if (u.status !== 'approved') {
+    logout('このアカウントは現在利用承認されていません');
+    return false;
+  }
+  return true;
+}
+
 async function syncFromCloud(showToast = false) {
   const base = getFirebaseBase();
   updateSyncPill();
@@ -1127,7 +1145,8 @@ async function syncFromCloud(showToast = false) {
     return false;
   }
   try {
-    await pullRegistryFromCloud();
+    const regOk = await pullRegistryFromCloud();
+    if (regOk && !verifyMemberSessionStillApproved()) return false;
     const ownerId = getActiveDataOwnerId();
     if (ownerId) {
       const cloudUserData = await pullUserStateFromCloud(ownerId);
@@ -1372,13 +1391,18 @@ function enterApp() {
     });
   } else {
     state = loadUserState(session.id);
-    pullUserStateFromCloud(session.id).then(d => {
-      if (d && session && session.id === d.ownerId) {
-        state = d;
-        populateFYSelect();
-        renderAll();
-        updateNotifBadge();
-      }
+    const loggedInUserId = session.id;
+    pullRegistryFromCloud().then(regOk => {
+      if (!session || session.role === 'admin' || session.id !== loggedInUserId) return;
+      if (regOk && !verifyMemberSessionStillApproved()) return;
+      pullUserStateFromCloud(loggedInUserId).then(d => {
+        if (d && session && session.id === d.ownerId) {
+          state = d;
+          populateFYSelect();
+          renderAll();
+          updateNotifBadge();
+        }
+      });
     });
   }
   applyRoleUI();
@@ -1388,12 +1412,25 @@ function enterApp() {
   updateSyncPill();
 }
 
-function logout() {
+function logout(reasonMsg = '') {
   state = createEmptyUserState('');
   currentImageData = null;
   saveSession(null);
+  closeEditor();
+  const notifModal = document.getElementById('notifModal');
+  if (notifModal) notifModal.classList.remove('open');
+  const pinEl = document.getElementById('adminPinInput');
+  if (pinEl) pinEl.value = '';
+  const pwEl = document.getElementById('loginPw');
+  if (pwEl) pwEl.value = '';
+  closeSecretAdminPanel();
   document.getElementById('authScreen').classList.remove('hidden');
-  toast('ログアウトしました');
+  if (reasonMsg) {
+    setAuthMsg(reasonMsg, false);
+    toast(reasonMsg);
+  } else {
+    toast('ログアウトしました');
+  }
 }
 
 async function updateUserStatus(id, status) {
