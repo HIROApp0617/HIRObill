@@ -625,11 +625,11 @@
               <div class="field">
                 <label>AI OCRモデル</label>
                 <select id="cfgOcrModel">
-                  <option value="auto">自動（おすすめ・高精度モデル優先）</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash（高精度・高速）</option>
-                  <option value="gemini-2.5-pro">Gemini 2.5 Pro（最高精度・やや低速）</option>
-                  <option value="gemini-flash-latest">Gemini Flash Latest（最新自動）</option>
-                  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite（軽量）</option>
+                  <option value="auto">自動（最新モデルを自動選択・おすすめ）</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash（最新・高精度）</option>
+                  <option value="gemini-3.8-pro">Gemini 3.8 Pro（最高精度）</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash（安定・高速）</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（軽量）</option>
                 </select>
               </div>
               <div class="field">
@@ -2010,17 +2010,58 @@ function sanitizeApiKey(raw) {
 
 function getOcrModelList() {
   const fallbackOrder = [
-    'gemini-2.5-flash',
+    'gemini-3.8-flash',
+    'gemini-3.8-pro',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
     'gemini-flash-latest',
-    'gemini-2.5-pro',
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash'
+    'gemini-2.5-flash'
   ];
   const pref = sysCfg.ocrModel || 'auto';
   if (pref && pref !== 'auto') {
     return [pref, ...fallbackOrder.filter(m => m !== pref)];
   }
   return fallbackOrder;
+}
+
+async function discoverAvailableGeminiModels(apiKey) {
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey }
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.models) ? data.models : [];
+    const usable = list
+      .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, ''))
+      .filter(name => /^gemini/i.test(name) && !/embedding|tts|audio|imagen|veo|robotics|computer-use/i.test(name));
+    // Prefer flash models with highest version numbers first
+    usable.sort((a, b) => {
+      const aFlash = /flash/i.test(a) && !/lite/i.test(a) ? 1 : 0;
+      const bFlash = /flash/i.test(b) && !/lite/i.test(b) ? 1 : 0;
+      if (aFlash !== bFlash) return bFlash - aFlash;
+      return b.localeCompare(a, undefined, { numeric: true });
+    });
+    return usable.slice(0, 6);
+  } catch (e) {
+    return [];
+  }
+}
+
+async function buildCandidateModels(apiKey) {
+  const base = getOcrModelList();
+  const discovered = await discoverAvailableGeminiModels(apiKey);
+  const pref = sysCfg.ocrModel || 'auto';
+  const combined = [];
+  const pushUnique = (m) => { if (m && !combined.includes(m)) combined.push(m); };
+  if (pref && pref !== 'auto') pushUnique(pref);
+  // Put confirmed 3.8-flash first, then live discovered models, then static fallbacks
+  pushUnique('gemini-3.8-flash');
+  discovered.forEach(pushUnique);
+  base.forEach(pushUnique);
+  return combined;
 }
 
 function setOcrStatus(type, msg) {
@@ -2195,7 +2236,7 @@ async function testGeminiApiKey() {
   resEl.textContent = '接続テスト中...';
   resEl.style.color = 'var(--muted)';
   try {
-    const models = getOcrModelList();
+    const models = await buildCandidateModels(apiKey);
     let lastErr = '';
     for (const model of models) {
       const r = await callGeminiGenerate(apiKey, model, [{ text: 'Return JSON {"ok":true}' }], {
@@ -2276,7 +2317,7 @@ async function runAIOCR() {
       { text: prompt }
     ];
 
-    const models = getOcrModelList();
+    const models = await buildCandidateModels(apiKey);
     let parsed = null;
     let usedModel = '';
     let lastErrorText = '';
@@ -2801,7 +2842,9 @@ function renderSettings() {
   updateClosingPreview();
   document.getElementById('cfgFirebaseUrl').value = sysCfg.firebaseUrl || '';
   document.getElementById('cfgGeminiKey').value = sysCfg.geminiKey || '';
-  document.getElementById('cfgOcrModel').value = sysCfg.ocrModel || 'auto';
+  const modelSel = document.getElementById('cfgOcrModel');
+  const savedM = sysCfg.ocrModel || 'auto';
+  modelSel.value = [...modelSel.options].some(o => o.value === savedM) ? savedM : 'auto';
   document.getElementById('cfgAutoOcr').value = sysCfg.autoOcr === false ? 'false' : 'true';
   document.getElementById('cfgPin').value = '';
 
