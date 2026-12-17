@@ -62,7 +62,7 @@
   .auth-title { font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: var(--gold-bright); margin: 0; }
   .auth-sub { font-size: 12px; color: #CBD5E1; margin: 4px 0 16px; }
   .auth-tabs {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
     background: rgba(12,22,46,0.6); padding: 4px; border-radius: 12px; margin-bottom: 16px;
   }
   .auth-tab {
@@ -311,39 +311,39 @@
 <!-- AUTH / APPROVAL SCREEN -->
 <div id="authScreen">
   <div class="auth-card">
-    <img src="./icon-192.png" alt="HIRObill" class="auth-logo" onerror="this.style.display='none'">
-    <h1 class="auth-title">HIRObill</h1>
+    <img src="./icon-192.png" alt="HIRObill" class="auth-logo" onclick="handleSecretAdminTap()" onerror="this.style.display='none'">
+    <h1 class="auth-title" onclick="handleSecretAdminTap()" style="user-select:none;cursor:pointer;">HIRObill</h1>
     <p class="auth-sub">承認制 領収書・請求書 AI管理システム</p>
 
-    <div class="auth-tabs">
-      <button class="auth-tab active" onclick="switchAuthTab('login', this)">IDログイン</button>
-      <button class="auth-tab" onclick="switchAuthTab('apply', this)">新規利用申請</button>
-      <button class="auth-tab" onclick="switchAuthTab('admin', this)">管理者PIN</button>
+    <div class="auth-tabs" id="authTabsBar">
+      <button class="auth-tab active" id="tabBtnLogin" onclick="switchAuthTab('login', this)">IDログイン</button>
+      <button class="auth-tab" id="tabBtnApply" onclick="switchAuthTab('apply', this)">新規利用申請</button>
     </div>
 
     <!-- Tab 1: ID/PW Login -->
     <div id="auth-login">
-      <input type="text" id="loginId" class="auth-input" placeholder="ログインID" autocomplete="username">
+      <input type="text" id="loginId" class="auth-input" placeholder="ログインID（半角英数字）" autocomplete="username">
       <input type="password" id="loginPw" class="auth-input" placeholder="パスワード" autocomplete="current-password">
-      <button class="btn btn-gold btn-block" onclick="handleUserLogin()">ログイン（クラウド同期）</button>
-      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">※管理者承認済みのIDのみログインできます。<br>別デバイスでも同じID/PWでデータが自動反映されます。</p>
+      <button id="loginSubmitBtn" class="btn btn-gold btn-block" onclick="handleUserLogin()">ログイン（クラウド同期）</button>
+      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">※管理者承認済みのIDのみログインできます。<br>一度ログインすると次回から自動ログインされます。</p>
     </div>
 
     <!-- Tab 2: New User Application -->
     <div id="auth-apply" style="display:none;">
       <input type="text" id="appName" class="auth-input" placeholder="お名前（必須）">
-      <input type="text" id="appCompany" class="auth-input" placeholder="会社名・所属（必須）">
-      <input type="text" id="appId" class="auth-input" placeholder="希望ログインID（半角英数）">
+      <input type="text" id="appCompany" class="auth-input" placeholder="会社名・屋号（必須）">
+      <input type="text" id="appId" class="auth-input" placeholder="希望ログインID（半角英数・3文字以上）" autocapitalize="none" autocorrect="off">
       <input type="password" id="appPw" class="auth-input" placeholder="パスワード（4文字以上）">
-      <button class="btn btn-gold btn-block" onclick="handleApplyUser()">📩 利用申請を送信する</button>
-      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">管理者が承認すると「IDログイン」から利用可能になります。</p>
+      <button id="applySubmitBtn" class="btn btn-gold btn-block" onclick="handleApplyUser()">📩 利用申請を送信する</button>
+      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">※ログインIDは半角英数字と「-」「_」のみ使えます（メールアドレスの「.」等は不可）。<br>管理者が承認すると「IDログイン」から利用可能になります。</p>
     </div>
 
-    <!-- Tab 3: Admin PIN -->
+    <!-- Hidden Admin PIN Panel (Opened only by 5x tap on logo/title or ?admin=1) -->
     <div id="auth-admin" style="display:none;">
-      <input type="password" id="adminPinInput" class="auth-input" placeholder="管理者PIN（初期: HIRO2026）" style="text-align:center;letter-spacing:0.15em;">
-      <button class="btn btn-gold btn-block" onclick="handleAdminLogin()">👑 管理者としてログイン</button>
-      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">初回セットアップ・ユーザー承認はこちらから。</p>
+      <div style="font-size:12px;font-weight:700;color:var(--gold-bright);margin-bottom:10px;">👑 管理者専用ログイン</div>
+      <input type="password" id="adminPinInput" class="auth-input" placeholder="管理者PINを入力" style="text-align:center;letter-spacing:0.15em;">
+      <button id="adminLoginBtn" class="btn btn-gold btn-block" onclick="handleAdminLogin()">管理者としてログイン</button>
+      <button type="button" class="btn btn-outline btn-sm btn-block" style="margin-top:10px;background:transparent;color:#CBD5E1;border-color:rgba(255,255,255,0.22);" onclick="closeSecretAdminPanel()">← 通常ログインに戻る</button>
     </div>
 
     <p id="authMsg" class="auth-msg"></p>
@@ -604,22 +604,24 @@
         </div>
 
         <div class="card">
-          <div class="card-head"><h2 class="card-title">クラウド同期（マルチデバイス）＆ AI OCR設定</h2></div>
+          <div class="card-head"><h2 class="card-title">クラウド同期 ＆ AI OCR設定</h2></div>
           <div class="form-grid">
-            <div class="field">
-              <label>Firebase Realtime Database URL（マルチデバイス同期用）</label>
+            <div class="field" id="cfgFirebaseField" style="display:none;">
+              <label>Firebase Realtime Database URL（管理者専用）</label>
               <input type="url" id="cfgFirebaseUrl" placeholder="https://xxxx-default-rtdb.firebaseio.com">
-              <div class="hint">設定すると、承認管理・領収書データ・店舗一覧がクラウドに自動同期されます。</div>
+              <div class="hint">全端末共通のFirebase接続先URLです。</div>
             </div>
             <div class="field">
               <label>Gemini APIキー（AI OCR実画像読み取り用）</label>
-              <input type="password" id="cfgGeminiKey" placeholder="AIza...">
+              <input type="password" id="cfgGeminiKey" placeholder="Google AI StudioのAPIキー">
+              <div class="hint">設定すると領収書写真からの自動読み取りが使えます（この端末内にのみ保存されます）。</div>
             </div>
-            <div class="field">
-              <label>管理者PIN（4文字以上）</label>
-              <input type="text" id="cfgPin">
+            <div class="field" id="cfgPinField" style="display:none;">
+              <label>管理者PINを変更（管理者専用・全デバイス反映）</label>
+              <input type="password" id="cfgPin" placeholder="新しいPINを入力（変更しない場合は空欄）">
+              <div class="hint">4文字以上で変更すると全端末に暗号化同期され、初期PINは使えなくなります。</div>
             </div>
-            <button class="btn btn-gold btn-block" onclick="saveSystemSettings()">システム設定を保存＆同期</button>
+            <button class="btn btn-gold btn-block" onclick="saveSystemSettings()">システム設定を保存</button>
           </div>
         </div>
 
@@ -803,9 +805,10 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
-const REGISTRY_KEY = 'HIROBILL_REGISTRY_V3';
-const SYSTEM_CFG_KEY = 'HIROBILL_SYSTEM_CFG_V3';
-const SESSION_KEY = 'HIROBILL_SESSION_V3';
+const REGISTRY_KEY = 'HIROBILL_REGISTRY_V4';
+const SYSTEM_CFG_KEY = 'HIROBILL_SYSTEM_CFG_V4';
+const SESSION_KEY = 'HIROBILL_SESSION_V4';
+const DEFAULT_ADMIN_PIN_HASH = '4b6e78e10c907e20f81d355d28cd4c017b8a42ab776545e35690653b9bd170a8';
 const DEFAULT_CATEGORIES = [
   '旅費交通費','消耗品費','会議費','交際費','通信費','水道光熱費',
   '新聞図書費','福利厚生費','修繕費','車両費','地代家賃','支払手数料',
@@ -827,11 +830,10 @@ function createEmptyUserState(userId = '', name = '', company = '') {
 
 function loadSystemConfig() {
   try {
-    const raw = localStorage.getItem(SYSTEM_CFG_KEY);
+    const raw = localStorage.getItem(SYSTEM_CFG_KEY) || localStorage.getItem('HIROBILL_SYSTEM_CFG_V3');
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
-        pin: parsed.pin || 'HIRO2026',
         geminiKey: parsed.geminiKey || '',
         firebaseUrl: parsed.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '',
         webhookUrl: parsed.webhookUrl || '',
@@ -840,7 +842,6 @@ function loadSystemConfig() {
     }
   } catch (e) {}
   return {
-    pin: 'HIRO2026',
     geminiKey: '',
     firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
     webhookUrl: '',
@@ -857,10 +858,14 @@ function loadRegistry() {
     const raw = localStorage.getItem(REGISTRY_KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      return { users: p.users || {}, logs: Array.isArray(p.logs) ? p.logs : [] };
+      return {
+        users: p.users || {},
+        logs: Array.isArray(p.logs) ? p.logs : [],
+        adminPinHash: p.adminPinHash || ''
+      };
     }
   } catch (e) {}
-  return { users: {}, logs: [] };
+  return { users: {}, logs: [], adminPinHash: '' };
 }
 
 function saveRegistryLocal() {
@@ -868,13 +873,13 @@ function saveRegistryLocal() {
 }
 
 function getUserStorageKey(userId) {
-  return `HIROBILL_USER_STATE_V3_${userId}`;
+  return `HIROBILL_USER_STATE_V4_${userId}`;
 }
 
 function loadUserState(userId) {
   if (!userId) return createEmptyUserState('');
   try {
-    const raw = localStorage.getItem(getUserStorageKey(userId));
+    const raw = localStorage.getItem(getUserStorageKey(userId)) || localStorage.getItem(`HIROBILL_USER_STATE_V3_${userId}`);
     if (raw) {
       const p = JSON.parse(raw);
       const base = createEmptyUserState(userId);
@@ -904,7 +909,6 @@ function saveUserStateLocal(userId, userStateObj) {
 let sysCfg = loadSystemConfig();
 let registry = loadRegistry();
 let session = loadSession();
-// Active working state for the currently viewed workspace (either logged-in user's own data, or admin's selected user)
 let state = createEmptyUserState('');
 let currentImageData = null;
 let previewAngle = 0;
@@ -925,20 +929,21 @@ function canEditActiveData() {
   if (session.role === 'admin') {
     return Boolean(session.inspectedUserId && session.adminInspectMode === 'edit');
   }
-  return true; // Regular approved user always edits their own personal data
+  return true;
 }
 
 function isViewer() {
   return !canEditActiveData();
 }
 
+// Persistent login across app close/reopen using localStorage
 function loadSession() {
-  try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
 }
 function saveSession(s) {
   session = s;
-  if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
-  else sessionStorage.removeItem(SESSION_KEY);
+  if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+  else localStorage.removeItem(SESSION_KEY);
 }
 
 function saveState(pushCloud = true) {
@@ -950,7 +955,7 @@ function saveState(pushCloud = true) {
   saveSystemConfig();
   if (pushCloud) {
     if (session && session.role === 'admin') {
-      pushRegistryToCloud();
+      pushRegistryLogsToCloud();
       if (ownerId && canEditActiveData()) {
         pushUserStateToCloud(ownerId, state);
       }
@@ -1002,32 +1007,59 @@ function updateSyncPill() {
   }
 }
 
-async function pushRegistryToCloud() {
+async function pushSingleUserRegistryToCloud(userId, userObj) {
   const base = getFirebaseBase();
-  if (!base || !navigator.onLine) return;
+  if (!base) return { ok: false, reason: 'Firebase URLが設定されていません' };
+  if (!navigator.onLine) return { ok: false, reason: 'オフラインのため送信できません' };
   try {
-    await fetch(`${base}/hirobill_registry.json`, {
+    const url = `${base}/hirobill_data/registry/users/${encodeURIComponent(userId)}.json`;
+    const res = userObj === null
+      ? await fetch(url, { method: 'DELETE' })
+      : await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(userObj) });
+    if (!res.ok) return { ok: false, reason: `サーバーエラー (${res.status})` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: '通信エラーが発生しました' };
+  }
+}
+
+async function pushAdminPinHashToCloud(pinHash) {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine) return false;
+  try {
+    const res = await fetch(`${base}/hirobill_data/registry/adminPinHash.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        users: registry.users || {},
-        logs: (registry.logs || []).slice(0, 200),
-        updatedAt: new Date().toISOString()
-      })
+      body: JSON.stringify(pinHash)
     });
-  } catch (e) {}
+    return res.ok;
+  } catch (e) { return false; }
+}
+
+async function pushRegistryLogsToCloud() {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine) return false;
+  try {
+    const res = await fetch(`${base}/hirobill_data/registry/logs.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify((registry.logs || []).slice(0, 200))
+    });
+    return res.ok;
+  } catch (e) { return false; }
 }
 
 async function pullRegistryFromCloud() {
   const base = getFirebaseBase();
   if (!base || !navigator.onLine) return false;
   try {
-    const res = await fetch(`${base}/hirobill_registry.json`);
+    const res = await fetch(`${base}/hirobill_data/registry.json`);
     if (!res.ok) return false;
     const reg = await res.json();
-    if (reg) {
-      if (reg.users && typeof reg.users === 'object') registry.users = reg.users;
+    if (reg && typeof reg === 'object') {
+      registry.users = (reg.users && typeof reg.users === 'object') ? reg.users : {};
       if (Array.isArray(reg.logs)) registry.logs = reg.logs;
+      if (typeof reg.adminPinHash === 'string' && reg.adminPinHash) registry.adminPinHash = reg.adminPinHash;
       saveRegistryLocal();
     }
     return true;
@@ -1038,7 +1070,7 @@ async function pullRegistryFromCloud() {
 
 async function pushUserStateToCloud(userId, userStateObj) {
   const base = getFirebaseBase();
-  if (!base || !navigator.onLine || !userId) return;
+  if (!base || !navigator.onLine || !userId) return false;
   try {
     const payload = {
       ownerId: userId,
@@ -1051,19 +1083,20 @@ async function pushUserStateToCloud(userId, userStateObj) {
       logs: (userStateObj.logs || []).slice(0, 200),
       updatedAt: new Date().toISOString()
     };
-    await fetch(`${base}/hirobill_users/${encodeURIComponent(userId)}/data.json`, {
+    const res = await fetch(`${base}/hirobill_data/users/${encodeURIComponent(userId)}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-  } catch (e) {}
+    return res.ok;
+  } catch (e) { return false; }
 }
 
 async function pullUserStateFromCloud(userId) {
   const base = getFirebaseBase();
   if (!base || !navigator.onLine || !userId) return null;
   try {
-    const res = await fetch(`${base}/hirobill_users/${encodeURIComponent(userId)}/data.json`);
+    const res = await fetch(`${base}/hirobill_data/users/${encodeURIComponent(userId)}.json`);
     if (!res.ok) return null;
     const data = await res.json();
     if (!data) return null;
@@ -1119,10 +1152,39 @@ async function syncFromCloud(showToast = false) {
 }
 
 // ===== Auth & Approval Flow =====
+let _adminTapCount = 0;
+let _adminTapTimer = null;
+
+function handleSecretAdminTap() {
+  _adminTapCount++;
+  clearTimeout(_adminTapTimer);
+  _adminTapTimer = setTimeout(() => { _adminTapCount = 0; }, 1800);
+  if (_adminTapCount >= 5) {
+    _adminTapCount = 0;
+    openSecretAdminPanel();
+  }
+}
+
+function openSecretAdminPanel() {
+  document.getElementById('authTabsBar').style.display = 'none';
+  document.getElementById('auth-login').style.display = 'none';
+  document.getElementById('auth-apply').style.display = 'none';
+  document.getElementById('auth-admin').style.display = 'block';
+  document.getElementById('adminPinInput').value = '';
+  setAuthMsg('');
+}
+
+function closeSecretAdminPanel() {
+  document.getElementById('authTabsBar').style.display = 'grid';
+  document.getElementById('auth-admin').style.display = 'none';
+  switchAuthTab('login', document.getElementById('tabBtnLogin'));
+}
+
 function switchAuthTab(tab, btn) {
   document.querySelectorAll('.auth-tab').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  ['login', 'apply', 'admin'].forEach(t => {
+  if (btn) btn.classList.add('active');
+  document.getElementById('auth-admin').style.display = 'none';
+  ['login', 'apply'].forEach(t => {
     document.getElementById('auth-' + t).style.display = (t === tab) ? 'block' : 'none';
   });
   setAuthMsg('');
@@ -1141,53 +1203,93 @@ async function handleApplyUser() {
   if (!name || !company || !id || pw.length < 4) {
     setAuthMsg('全項目（パスワード4文字以上）を入力してください'); return;
   }
-  await pullRegistryFromCloud();
-  if (registry.users[id]) {
-    setAuthMsg('このログインIDはすでに申請または登録されています'); return;
+  if (!/^[a-zA-Z0-9_-]{3,32}$/.test(id)) {
+    setAuthMsg('ログインIDは半角英数字と「-」「_」のみ（3〜32文字・ドットや記号不可）で入力してください'); return;
   }
-  const pwHash = await hashText(pw);
-  registry.users[id] = { id, name, company, pwHash, status: 'pending', createdAt: new Date().toISOString() };
-  // Initialize empty personal state for this user locally & in their own isolated cloud path
-  const personalInit = createEmptyUserState(id, name, company);
-  personalInit.notifications.unshift({ id: Date.now(), ts: new Date().toISOString(), title: 'アカウント作成完了', body: '承認後、あなた専用の経費アプリとして利用開始できます。', read: false });
-  saveUserStateLocal(id, personalInit);
-  registry.logs.unshift({ ts: new Date().toISOString(), user: id, action: 'APPLY', detail: `アプリ利用申請: ${id} (${name})` });
-  saveRegistryLocal();
-  await pushRegistryToCloud();
-  await pushUserStateToCloud(id, personalInit);
-  setAuthMsg('アプリ利用申請を送信しました。管理者の承認後にログインできます。', true);
+  const btn = document.getElementById('applySubmitBtn');
+  btn.disabled = true; btn.textContent = '⏳ 申請を送信中...';
+  setAuthMsg('');
+  try {
+    const base = getFirebaseBase();
+    if (!base) {
+      setAuthMsg('クラウド接続先が未設定です。管理者へご連絡ください'); return;
+    }
+    const pulled = await pullRegistryFromCloud();
+    if (!pulled) {
+      setAuthMsg('サーバーに接続できませんでした。電波状況を確認してもう一度お試しください'); return;
+    }
+    if (registry.users[id]) {
+      setAuthMsg('このログインIDはすでに申請または登録されています。別のIDにしてください'); return;
+    }
+    const pwHash = await hashText(pw);
+    const userEntry = { id, name, company, pwHash, status: 'pending', createdAt: new Date().toISOString() };
+    const pushRes = await pushSingleUserRegistryToCloud(id, userEntry);
+    if (!pushRes.ok) {
+      setAuthMsg(`申請の送信に失敗しました（${pushRes.reason}）`); return;
+    }
+    registry.users[id] = userEntry;
+    const personalInit = createEmptyUserState(id, name, company);
+    personalInit.notifications.unshift({ id: Date.now(), ts: new Date().toISOString(), title: 'アカウント作成完了', body: '承認後、あなた専用の経費アプリとして利用開始できます。', read: false });
+    saveUserStateLocal(id, personalInit);
+    registry.logs.unshift({ ts: new Date().toISOString(), user: id, action: 'APPLY', detail: `アプリ利用申請: ${id} (${name})` });
+    saveRegistryLocal();
+    await pushUserStateToCloud(id, personalInit);
+    await pushRegistryLogsToCloud();
+    document.getElementById('appPw').value = '';
+    setAuthMsg('利用申請を送信しました！管理者の承認後に「IDログイン」から入れます。', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '📩 利用申請を送信する';
+  }
 }
 
 async function handleUserLogin() {
   const id = document.getElementById('loginId').value.trim();
   const pw = document.getElementById('loginPw').value.trim();
   if (!id || !pw) { setAuthMsg('IDとパスワードを入力してください'); return; }
-  await pullRegistryFromCloud();
-  const u = registry.users[id];
-  if (!u) { setAuthMsg('IDが見つかりません。先に「新規利用申請」を行ってください'); return; }
-  const pwHash = await hashText(pw);
-  if (u.pwHash !== pwHash) { setAuthMsg('パスワードが正しくありません'); return; }
-  if (u.status === 'pending') { setAuthMsg('まだ管理者の承認が完了していません'); return; }
-  if (u.status === 'suspended') { setAuthMsg('このアカウントは利用停止中です'); return; }
+  const btn = document.getElementById('loginSubmitBtn');
+  btn.disabled = true; btn.textContent = '⏳ ログイン確認中...';
+  try {
+    await pullRegistryFromCloud();
+    const u = registry.users[id];
+    if (!u) { setAuthMsg('IDが見つかりません。先に「新規利用申請」を行ってください'); return; }
+    const pwHash = await hashText(pw);
+    if (u.pwHash !== pwHash) { setAuthMsg('パスワードが正しくありません'); return; }
+    if (u.status === 'pending') { setAuthMsg('まだ管理者の承認が完了していません'); return; }
+    if (u.status === 'suspended') { setAuthMsg('このアカウントは利用停止中です'); return; }
 
-  saveSession({ role: 'member', id: u.id, name: u.name });
-  const cloudData = await pullUserStateFromCloud(u.id);
-  state = cloudData || loadUserState(u.id);
-  addAuditLog('LOGIN', `個人ログイン: ${u.id}`);
-  saveState(true);
-  enterApp();
+    saveSession({ role: 'member', id: u.id, name: u.name });
+    const cloudData = await pullUserStateFromCloud(u.id);
+    state = cloudData || loadUserState(u.id);
+    addAuditLog('LOGIN', `個人ログイン: ${u.id}`);
+    saveState(true);
+    enterApp();
+  } finally {
+    btn.disabled = false; btn.textContent = 'ログイン（クラウド同期）';
+  }
 }
 
 async function handleAdminLogin() {
   const pin = document.getElementById('adminPinInput').value.trim();
-  if (pin !== sysCfg.pin) { setAuthMsg('管理者PINが正しくありません'); return; }
-  await pullRegistryFromCloud();
-  saveSession({ role: 'admin', id: 'admin', name: '管理者', inspectedUserId: null, adminInspectMode: 'view' });
-  state = createEmptyUserState('');
-  registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'LOGIN', detail: '管理者PINでログイン' });
-  saveRegistryLocal();
-  pushRegistryToCloud();
-  enterApp();
+  if (!pin) { setAuthMsg('管理者PINを入力してください'); return; }
+  const btn = document.getElementById('adminLoginBtn');
+  btn.disabled = true; btn.textContent = '⏳ 確認中...';
+  try {
+    await pullRegistryFromCloud();
+    const enteredHash = await hashText(pin);
+    const expectedHash = registry.adminPinHash || DEFAULT_ADMIN_PIN_HASH;
+    if (enteredHash !== expectedHash) { setAuthMsg('管理者PINが正しくありません'); return; }
+    saveSession({ role: 'admin', id: 'admin', name: '管理者', inspectedUserId: null, adminInspectMode: 'view' });
+    state = createEmptyUserState('');
+    registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'LOGIN', detail: '管理者PINでログイン' });
+    saveRegistryLocal();
+    pushRegistryLogsToCloud();
+    enterApp();
+    if (!registry.adminPinHash) {
+      toast('ログインしました（安全のため設定から管理者PINを変更してください）');
+    }
+  } finally {
+    btn.disabled = false; btn.textContent = '管理者としてログイン';
+  }
 }
 
 async function selectAdminInspectedUser(targetUserId) {
@@ -1246,12 +1348,28 @@ function enterApp() {
   document.getElementById('authScreen').classList.add('hidden');
   const isAdm = session.role === 'admin';
   document.getElementById('adminApprovalCard').style.display = isAdm ? 'block' : 'none';
+  document.getElementById('cfgFirebaseField').style.display = isAdm ? 'block' : 'none';
+  document.getElementById('cfgPinField').style.display = isAdm ? 'block' : 'none';
   if (isAdm) {
     if (session.inspectedUserId) {
       state = loadUserState(session.inspectedUserId);
     } else {
       state = createEmptyUserState('');
     }
+    pullRegistryFromCloud().then(() => {
+      if (session && session.role === 'admin') {
+        if (session.inspectedUserId) {
+          pullUserStateFromCloud(session.inspectedUserId).then(d => {
+            if (d && session && session.inspectedUserId === d.ownerId) {
+              state = d;
+              populateFYSelect();
+              renderAll();
+            }
+          });
+        }
+        if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
+      }
+    });
   } else {
     state = loadUserState(session.id);
     pullUserStateFromCloud(session.id).then(d => {
@@ -1280,7 +1398,10 @@ function logout() {
 
 async function updateUserStatus(id, status) {
   if (!registry.users[id]) return;
+  let pushRes = { ok: true };
   if (status === 'delete') {
+    pushRes = await pushSingleUserRegistryToCloud(id, null);
+    if (!pushRes.ok) { toast(`更新に失敗しました（${pushRes.reason}）`); return; }
     delete registry.users[id];
     if (session && session.role === 'admin' && session.inspectedUserId === id) {
       session.inspectedUserId = null;
@@ -1289,11 +1410,15 @@ async function updateUserStatus(id, status) {
     }
     registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'USER_DEL', detail: `利用アカウント削除: ${id}` });
   } else {
-    registry.users[id].status = status;
+    const updatedUser = { ...registry.users[id], status };
+    pushRes = await pushSingleUserRegistryToCloud(id, updatedUser);
+    if (!pushRes.ok) { toast(`更新に失敗しました（${pushRes.reason}）`); return; }
+    registry.users[id] = updatedUser;
     registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'USER_APPROVAL', detail: `利用承認状態変更: ${id} → ${status}` });
   }
   saveRegistryLocal();
-  await pushRegistryToCloud();
+  await pushRegistryLogsToCloud();
+  applyRoleUI();
   populateFYSelect();
   renderAll();
   renderSettings();
@@ -1350,7 +1475,7 @@ async function deleteImageFromDB(id) {
   if (imgDB) imgDB.transaction('images', 'readwrite').objectStore('images').delete(id);
   const base = getFirebaseBase();
   if (base && navigator.onLine && canEditActiveData()) {
-    fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
+    fetch(`${base}/hirobill_images/${encodeURIComponent(ownerId)}/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
   }
 }
 
@@ -1380,7 +1505,7 @@ async function syncImageToCloud(id, dataUrl) {
   if (!ownerId || !base || !navigator.onLine || !dataUrl || !canEditActiveData()) return;
   try {
     const compressed = await compressImageDataUrl(dataUrl, 1024, 0.65);
-    await fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`, {
+    await fetch(`${base}/hirobill_images/${encodeURIComponent(ownerId)}/${encodeURIComponent(id)}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dataUrl: compressed, updatedAt: new Date().toISOString() })
@@ -1396,7 +1521,7 @@ async function fetchImageWithCloudFallback(id) {
   const base = getFirebaseBase();
   if (!base || !navigator.onLine) return null;
   try {
-    const res = await fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`);
+    const res = await fetch(`${base}/hirobill_images/${encodeURIComponent(ownerId)}/${encodeURIComponent(id)}.json`);
     if (!res.ok) return null;
     const obj = await res.json();
     if (obj && obj.dataUrl) {
@@ -1480,7 +1605,9 @@ function getFilteredReceipts() {
 
 // ===== Render Dashboard =====
 function renderDashboard() {
-  document.getElementById('headerCompany').textContent = state.company.name || '会社未設定';
+  document.getElementById('headerCompany').textContent = (session && session.role === 'admin' && !session.inspectedUserId)
+    ? '管理者モード（設定からユーザー承認・選択）'
+    : (state.company.name || '会社未設定');
   const items = getFilteredReceipts();
   const total = items.reduce((s, r) => s + Number(r.amount || 0), 0);
   const reviewCnt = items.filter(r => r.status === 'review').length;
@@ -1696,6 +1823,7 @@ function renderStores() {
 }
 
 function updateStoreRule(storeName, cat) {
+  if (isViewer()) { toast('閲覧のみモードのため変更できません'); return; }
   state.storeRules[storeName] = cat;
   saveState(true);
   toast(`「${storeName}」の自動科目を「${cat}」に設定しました`);
@@ -1923,6 +2051,7 @@ function updateSplitDiff() {
 }
 
 async function saveReceipt(openNext) {
+  if (isViewer()) { toast('閲覧のみモードのため保存できません'); return; }
   const date = document.getElementById('edDate').value;
   const store = document.getElementById('edStore').value.trim();
   const amount = Number(document.getElementById('edAmount').value) || 0;
@@ -1977,6 +2106,7 @@ async function saveReceipt(openNext) {
 }
 
 function deleteCurrentReceipt() {
+  if (isViewer()) { toast('閲覧のみモードのため削除できません'); return; }
   const id = document.getElementById('edId').value;
   if (!id || !confirm('この領収書を削除しますか？')) return;
   const r = state.receipts.find(x => x.id === id);
@@ -2197,6 +2327,7 @@ function exportBackupJSON() {
   toast('バックアップを保存しました');
 }
 function importBackupJSON(e) {
+  if (isViewer()) { toast('閲覧のみモードのため復元できません'); return; }
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   const r = new FileReader();
   r.onload = () => {
@@ -2225,7 +2356,7 @@ function renderSettings() {
   updateClosingPreview();
   document.getElementById('cfgFirebaseUrl').value = sysCfg.firebaseUrl || '';
   document.getElementById('cfgGeminiKey').value = sysCfg.geminiKey || '';
-  document.getElementById('cfgPin').value = sysCfg.pin || 'HIRO2026';
+  document.getElementById('cfgPin').value = '';
 
   // Admin: App usage approval only + Target user selector (view-only vs editable for admin)
   const users = Object.values((registry && registry.users) || {});
@@ -2285,6 +2416,7 @@ function updateClosingPreview() {
   document.getElementById('closingPreviewHint').textContent = `設定プレビュー: 第${term}期（${sm}月1日〜翌年${cm}月末 / ${cm}月決算）`;
 }
 function saveCompanySettings() {
+  if (isViewer()) { toast('閲覧のみモード（またはユーザー未選択）のため変更できません'); return; }
   state.company.name = document.getElementById('cfgCompany').value.trim() || '株式会社HIROes';
   state.company.rep = document.getElementById('cfgRep').value.trim();
   state.company.corpNo = document.getElementById('cfgCorpNo').value.trim();
@@ -2301,23 +2433,37 @@ function saveCompanySettings() {
   toast('会社マスター・会計年度を保存し、全データを再紐付けしました');
 }
 async function saveSystemSettings() {
-  const pin = document.getElementById('cfgPin').value.trim();
-  if (pin.length < 4) { toast('PINは4文字以上にしてください'); return; }
-  sysCfg.pin = pin;
-  sysCfg.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
   sysCfg.geminiKey = document.getElementById('cfgGeminiKey').value.trim();
+  if (isAdminUser()) {
+    sysCfg.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
+    const newPin = document.getElementById('cfgPin').value.trim();
+    if (newPin) {
+      if (newPin.length < 4) { toast('新しい管理者PINは4文字以上にしてください'); return; }
+      const newHash = await hashText(newPin);
+      const ok = await pushAdminPinHashToCloud(newHash);
+      registry.adminPinHash = newHash;
+      saveRegistryLocal();
+      document.getElementById('cfgPin').value = '';
+      addAuditLog('ADMIN_PIN', '管理者PINを変更');
+      if (!ok && getFirebaseBase()) {
+        toast('端末には保存しましたがクラウド反映に失敗しました');
+      }
+    }
+  }
   saveSystemConfig();
   addAuditLog('SETTINGS', 'システム設定更新');
   saveState(true); updateSyncPill();
   toast('システム設定を保存しました');
 }
 function addCategory() {
+  if (isViewer()) { toast('閲覧のみモードのため追加できません'); return; }
   const name = document.getElementById('newCatName').value.trim();
   if (!name || state.categories.includes(name)) return;
   state.categories.push(name); document.getElementById('newCatName').value = '';
   saveState(true); renderSettings();
 }
 function removeCategory(name) {
+  if (isViewer()) { toast('閲覧のみモードのため削除できません'); return; }
   if (state.categories.length <= 1) return;
   state.categories = state.categories.filter(c => c !== name);
   saveState(true); renderSettings();
@@ -2360,6 +2506,11 @@ window.addEventListener('offline', updateSyncPill);
   if (session) {
     await initImgDB(getActiveDataOwnerId());
     enterApp();
+  } else {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('admin') === '1') {
+      openSecretAdminPanel();
+    }
   }
 })();
 </script>
