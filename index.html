@@ -1,0 +1,2081 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0C162E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HIRObill">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<title>HIRObill | 領収書・請求書管理</title>
+<script src="./firebase-config.js" onerror="window.HIROBILL_DEFAULT_FIREBASE_URL=''"></script>
+<style>
+  :root {
+    --navy: #0C162E;
+    --navy-mid: #1E3A8A;
+    --navy-light: #334155;
+    --gold: #C89B3C;
+    --gold-bright: #E5BA58;
+    --gold-bg: #FEF3C7;
+    --bg: #F8FAFC;
+    --white: #FFFFFF;
+    --border: #E2E8F0;
+    --text: #0F172A;
+    --muted: #64748B;
+    --danger: #DC2626;
+    --danger-bg: #FEE2E2;
+    --success: #059669;
+    --success-bg: #D1FAE5;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic", "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5;
+    padding-bottom: calc(84px + var(--safe-bottom));
+  }
+  .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+
+  /* Auth / Approval Gate */
+  #authScreen {
+    position: fixed; inset: 0; z-index: 9999;
+    background: linear-gradient(160deg, #0C162E 0%, #162B5A 100%);
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    padding: 20px; overflow-y: auto;
+  }
+  #authScreen.hidden { display: none; }
+  .auth-card {
+    width: 100%; max-width: 400px; background: rgba(255,255,255,0.07);
+    backdrop-filter: blur(14px); border: 1.5px solid rgba(229,186,88,0.45);
+    border-radius: 22px; padding: 26px 22px; text-align: center;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+  }
+  .auth-logo {
+    width: 74px; height: 74px; border-radius: 18px; margin: 0 auto 12px;
+    border: 1.5px solid var(--gold-bright); display: block;
+  }
+  .auth-title { font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: var(--gold-bright); margin: 0; }
+  .auth-sub { font-size: 12px; color: #CBD5E1; margin: 4px 0 16px; }
+  .auth-tabs {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    background: rgba(12,22,46,0.6); padding: 4px; border-radius: 12px; margin-bottom: 16px;
+  }
+  .auth-tab {
+    border: none; background: transparent; color: #CBD5E1; padding: 8px 4px;
+    border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .auth-tab.active { background: var(--gold); color: #0C162E; }
+  .auth-input {
+    width: 100%; padding: 12px 14px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.22); background: rgba(12,22,46,0.75);
+    color: #fff; font-size: 14px; margin-bottom: 10px; outline: none;
+  }
+  .auth-input:focus { border-color: var(--gold-bright); }
+  .auth-msg { font-size: 12px; min-height: 18px; margin: 8px 0 0; color: #FCA5A5; }
+  .auth-msg.ok { color: #6EE7B7; }
+
+  /* Layout */
+  .app-shell { display: flex; min-height: 100vh; }
+  .sidebar {
+    display: none; width: 240px; background: var(--navy); color: #fff;
+    padding: 20px 14px; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; z-index: 40;
+  }
+  .sidebar-brand {
+    display: flex; align-items: center; gap: 10px; padding: 6px 8px 16px;
+    border-bottom: 1px solid rgba(229,186,88,0.22); margin-bottom: 14px;
+  }
+  .sidebar-brand img { width: 38px; height: 38px; border-radius: 10px; }
+  .sidebar-brand span { font-weight: 800; letter-spacing: 0.06em; color: var(--gold-bright); font-size: 18px; }
+  .side-btn {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 11px 14px; border: none; background: transparent; color: #CBD5E1;
+    border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer;
+    text-align: left; margin-bottom: 4px;
+  }
+  .side-btn.active { background: rgba(229,186,88,0.16); color: var(--gold-bright); }
+  .side-btn:hover { background: rgba(255,255,255,0.08); }
+  .main-wrap { flex: 1; width: 100%; }
+
+  /* Topbar */
+  .topbar {
+    position: sticky; top: 0; z-index: 30;
+    background: var(--navy); color: #fff;
+    padding: calc(10px + var(--safe-top)) 14px 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    border-bottom: 1px solid rgba(229,186,88,0.25);
+  }
+  .topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .topbar-title { font-size: 16px; font-weight: 800; color: var(--gold-bright); letter-spacing: 0.05em; white-space: nowrap; }
+  .topbar-sub { font-size: 11px; color: #CBD5E1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-controls { display: flex; align-items: center; gap: 6px; }
+  .sel-mini {
+    background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 8px; padding: 5px 7px; font-size: 12px; font-weight: 600; outline: none;
+  }
+  .sel-mini option { color: var(--navy); background: #fff; }
+  .icon-btn {
+    position: relative; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+    color: #fff; border-radius: 8px; width: 34px; height: 34px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; font-size: 15px;
+  }
+  .notif-dot {
+    position: absolute; top: -4px; right: -4px; background: var(--danger); color: #fff;
+    font-size: 10px; font-weight: 800; min-width: 17px; height: 17px; border-radius: 999px;
+    display: none; align-items: center; justify-content: center; padding: 0 4px;
+  }
+  .notif-dot.show { display: flex; }
+  .sync-pill {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px; font-weight: 700;
+    background: rgba(16,185,129,0.2); color: #6EE7B7; border: 1px solid rgba(110,231,183,0.4);
+  }
+  .sync-pill.offline { background: rgba(245,158,11,0.25); color: #FDE68A; border-color: #F59E0B; }
+
+  /* Content */
+  .content { max-width: 1120px; margin: 0 auto; padding: 14px; }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  /* Cards & KPIs */
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi-card {
+    background: var(--white); border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px; box-shadow: 0 1px 3px rgba(15,23,42,0.04);
+  }
+  .kpi-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+  .kpi-val { font-size: 20px; font-weight: 800; color: var(--navy); }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .kpi-card.gold-accent { border-left: 4px solid var(--gold-bright); }
+  .kpi-card.navy-accent { border-left: 4px solid var(--navy-mid); }
+
+  .card {
+    background: var(--white); border: 1px solid var(--border); border-radius: 16px;
+    padding: 15px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(15,23,42,0.04);
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
+  .card-title { font-size: 15px; font-weight: 800; color: var(--navy); margin: 0; }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 10px 15px; border-radius: 10px; border: none; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: opacity 0.15s, transform 0.1s;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--navy); color: #fff; }
+  .btn-gold { background: linear-gradient(135deg, var(--gold) 0%, var(--gold-bright) 100%); color: #0C162E; }
+  .btn-outline { background: var(--white); color: var(--navy); border: 1.5px solid var(--border); }
+  .btn-danger { background: var(--danger-bg); color: var(--danger); }
+  .btn-ok { background: var(--success-bg); color: var(--success); }
+  .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+  .btn-block { width: 100%; }
+
+  /* Quick Action Banner */
+  .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .action-tile {
+    background: var(--navy); color: #fff; border: 1.5px solid rgba(229,186,88,0.5);
+    border-radius: 14px; padding: 14px 10px; text-align: center; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+  }
+  .action-tile.gold {
+    background: linear-gradient(135deg, #B5852A 0%, #E5BA58 100%);
+    border-color: #FEF3C7; color: #0C162E;
+  }
+  .action-tile .ico { font-size: 22px; }
+  .action-tile .lbl { font-size: 13px; font-weight: 800; }
+
+  /* Charts */
+  .bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+  .bar-lbl { width: 92px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-track { flex: 1; height: 12px; background: #F1F5F9; border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, var(--navy-mid), var(--gold-bright)); border-radius: 999px; }
+  .bar-amt { width: 82px; text-align: right; font-weight: 700; }
+  .monthly-bars {
+    display: flex; align-items: flex-end; gap: 5px; height: 125px; padding-top: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .m-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; }
+  .m-bar { width: 100%; max-width: 26px; background: var(--navy-mid); border-radius: 5px 5px 0 0; min-height: 3px; }
+  .m-bar.current { background: var(--gold-bright); }
+  .m-lbl { font-size: 10px; color: var(--muted); margin-top: 4px; font-weight: 600; }
+
+  /* Lists */
+  .list-item {
+    display: flex; align-items: center; gap: 11px; padding: 11px;
+    border: 1px solid var(--border); border-radius: 12px; margin-bottom: 8px;
+    background: var(--white); cursor: pointer;
+  }
+  .list-item:hover { border-color: var(--gold-bright); }
+  .r-thumb {
+    width: 46px; height: 46px; border-radius: 10px; background: #F1F5F9;
+    flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 20px;
+  }
+  .r-body { flex: 1; min-width: 0; }
+  .r-title { font-size: 14px; font-weight: 800; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .r-meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; align-items: center; }
+  .r-right { text-align: right; flex-shrink: 0; }
+  .r-amt { font-size: 15px; font-weight: 800; color: var(--navy); }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+  .badge-navy { background: #E0E7FF; color: var(--navy-mid); }
+  .badge-gold { background: var(--gold-bg); color: #92400E; }
+  .badge-ok { background: var(--success-bg); color: var(--success); }
+  .badge-warn { background: var(--danger-bg); color: var(--danger); }
+
+  /* Forms */
+  .form-grid { display: grid; grid-template-columns: 1fr; gap: 11px; }
+  .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .field label { display: block; font-size: 12px; font-weight: 700; color: var(--navy-light); margin-bottom: 4px; }
+  .field input, .field select, .field textarea {
+    width: 100%; padding: 9px 11px; border: 1.5px solid var(--border); border-radius: 10px;
+    font-size: 14px; background: var(--white); color: var(--text); outline: none;
+  }
+  .field input:focus, .field select:focus { border-color: var(--gold-bright); }
+  .field input.err { border-color: var(--danger); background: #FFF5F5; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .alert-box { padding: 10px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; margin-bottom: 12px; }
+  .alert-danger { background: var(--danger-bg); color: #991B1B; border: 1px solid #FCA5A5; }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(12,22,46,0.72); z-index: 100;
+    display: none; align-items: flex-end; justify-content: center;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-sheet {
+    background: var(--white); width: 100%; max-width: 960px; max-height: 94vh;
+    border-radius: 20px 20px 0 0; overflow-y: auto; padding: 18px 16px calc(24px + var(--safe-bottom));
+  }
+  .preview-box {
+    background: var(--navy); border-radius: 12px; min-height: 170px; max-height: 260px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; margin-bottom: 10px;
+  }
+  .preview-box img { max-width: 100%; max-height: 250px; transition: transform 0.2s; }
+  .preview-tools { position: absolute; bottom: 8px; right: 8px; display: flex; gap: 6px; }
+  .preview-tools button {
+    background: rgba(12,22,46,0.85); color: #fff; border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 8px; padding: 5px 8px; font-size: 11px; cursor: pointer;
+  }
+  .split-row { display: grid; grid-template-columns: 1.2fr 1fr 34px; gap: 6px; margin-bottom: 6px; align-items: center; }
+
+  /* Bottom Nav (Mobile) */
+  .bottom-nav {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 50;
+    background: var(--white); border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-around;
+    padding: 5px 2px calc(7px + var(--safe-bottom));
+    box-shadow: 0 -4px 16px rgba(15,23,42,0.06);
+  }
+  .bnav-btn {
+    background: none; border: none; color: var(--muted); font-size: 10px; font-weight: 700;
+    display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+    padding: 4px 2px; flex: 1;
+  }
+  .bnav-btn .ico { font-size: 18px; }
+  .bnav-btn.active { color: var(--navy); }
+  .bnav-fab {
+    width: 52px; height: 52px; border-radius: 50%; border: 3px solid var(--white);
+    background: linear-gradient(135deg, var(--gold) 0%, var(--gold-bright) 100%);
+    color: #0C162E; font-size: 25px; font-weight: 800; margin-top: -26px;
+    box-shadow: 0 6px 16px rgba(200,155,60,0.5); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+
+  #toast {
+    position: fixed; top: calc(66px + var(--safe-top)); left: 50%; transform: translateX(-50%);
+    background: var(--navy); color: #fff; padding: 10px 18px; border-radius: 999px;
+    font-size: 13px; font-weight: 700; z-index: 999; display: none;
+    border: 1px solid var(--gold-bright); box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+    max-width: 90vw; text-align: center;
+  }
+
+  @media (min-width: 860px) {
+    body { padding-bottom: 24px; }
+    .sidebar { display: flex; }
+    .main-wrap { margin-left: 240px; }
+    .bottom-nav { display: none; }
+    .kpi-grid { grid-template-columns: repeat(4, 1fr); }
+    .modal-backdrop { align-items: center; padding: 20px; }
+    .modal-sheet { border-radius: 20px; padding: 24px; }
+    .editor-2pane { display: grid; grid-template-columns: 330px 1fr; gap: 20px; align-items: start; }
+    .preview-box { max-height: 430px; min-height: 290px; position: sticky; top: 0; }
+    .preview-box img { max-height: 410px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- AUTH / APPROVAL SCREEN -->
+<div id="authScreen">
+  <div class="auth-card">
+    <img src="./icon-192.png" alt="HIRObill" class="auth-logo" onerror="this.style.display='none'">
+    <h1 class="auth-title">HIRObill</h1>
+    <p class="auth-sub">承認制 領収書・請求書 AI管理システム</p>
+
+    <div class="auth-tabs">
+      <button class="auth-tab active" onclick="switchAuthTab('login', this)">IDログイン</button>
+      <button class="auth-tab" onclick="switchAuthTab('apply', this)">新規利用申請</button>
+      <button class="auth-tab" onclick="switchAuthTab('admin', this)">管理者PIN</button>
+    </div>
+
+    <!-- Tab 1: ID/PW Login -->
+    <div id="auth-login">
+      <input type="text" id="loginId" class="auth-input" placeholder="ログインID" autocomplete="username">
+      <input type="password" id="loginPw" class="auth-input" placeholder="パスワード" autocomplete="current-password">
+      <button class="btn btn-gold btn-block" onclick="handleUserLogin()">ログイン（クラウド同期）</button>
+      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">※管理者承認済みのIDのみログインできます。<br>別デバイスでも同じID/PWでデータが自動反映されます。</p>
+    </div>
+
+    <!-- Tab 2: New User Application -->
+    <div id="auth-apply" style="display:none;">
+      <input type="text" id="appName" class="auth-input" placeholder="お名前（必須）">
+      <input type="text" id="appCompany" class="auth-input" placeholder="会社名・所属（必須）">
+      <input type="text" id="appId" class="auth-input" placeholder="希望ログインID（半角英数）">
+      <input type="password" id="appPw" class="auth-input" placeholder="パスワード（4文字以上）">
+      <button class="btn btn-gold btn-block" onclick="handleApplyUser()">📩 利用申請を送信する</button>
+      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">管理者が承認すると「IDログイン」から利用可能になります。</p>
+    </div>
+
+    <!-- Tab 3: Admin PIN -->
+    <div id="auth-admin" style="display:none;">
+      <input type="password" id="adminPinInput" class="auth-input" placeholder="管理者PIN（初期: HIRO2026）" style="text-align:center;letter-spacing:0.15em;">
+      <button class="btn btn-gold btn-block" onclick="handleAdminLogin()">👑 管理者としてログイン</button>
+      <p style="font-size:11px;color:#94A3B8;margin-top:10px;">初回セットアップ・ユーザー承認はこちらから。</p>
+    </div>
+
+    <p id="authMsg" class="auth-msg"></p>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div class="app-shell">
+  <!-- Desktop Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <img src="./icon-192.png" alt="HIRObill" onerror="this.style.display='none'">
+      <span>HIRObill</span>
+    </div>
+    <button id="sideNewBtn" class="btn btn-gold btn-block" style="margin-bottom:14px;" onclick="openEditor()">＋ 領収書を登録</button>
+    <button class="side-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">📊 ダッシュボード</button>
+    <button class="side-btn" data-tab="list" onclick="switchTab('list')">🧾 領収書一覧</button>
+    <button class="side-btn" data-tab="stores" onclick="switchTab('stores')">🏪 店舗一覧（インボイス）</button>
+    <button class="side-btn" data-tab="export" onclick="switchTab('export')">📤 税理士出力・API</button>
+    <button class="side-btn" data-tab="settings" onclick="switchTab('settings')">⚙️ 設定・承認管理</button>
+    <div style="margin-top:auto;padding-top:12px;border-top:1px solid rgba(255,255,255,0.12);font-size:11px;color:#94A3B8;">
+      <div id="sidebarUser" style="color:#E5BA58;font-weight:700;margin-bottom:6px;"></div>
+      <button class="btn btn-outline btn-sm btn-block" style="background:transparent;color:#CBD5E1;border-color:rgba(255,255,255,0.2);" onclick="logout()">ログアウト</button>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div>
+          <div class="topbar-title">HIRObill <span id="syncPill" class="sync-pill">ローカル</span></div>
+          <div class="topbar-sub" id="headerCompany">株式会社HIROes</div>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <select id="fySelect" class="sel-mini" onchange="renderAll()"></select>
+        <select id="monthSelect" class="sel-mini" onchange="renderAll()">
+          <option value="all">通期</option>
+          <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
+          <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
+          <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
+          <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+        </select>
+        <button class="icon-btn" onclick="syncFromCloud(true)" title="クラウド同期">🔄</button>
+        <button class="icon-btn" onclick="openNotifModal()" title="通知">🔔<span id="notifDot" class="notif-dot">0</span></button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- VIEW 1: DASHBOARD -->
+      <section id="view-dashboard" class="view active">
+        <div class="hero-actions" id="heroActions">
+          <div class="action-tile gold" onclick="triggerCamera()">
+            <span class="ico">📷</span><span class="lbl">カメラで領収書を撮影</span>
+          </div>
+          <div class="action-tile" onclick="triggerFile()">
+            <span class="ico">📁</span><span class="lbl">画像・PDFから取り込み</span>
+          </div>
+        </div>
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="handleFileSelected(event)">
+        <input type="file" id="fileInput" accept="image/*,application/pdf" style="display:none" onchange="handleFileSelected(event)">
+
+        <div class="kpi-grid">
+          <div class="kpi-card navy-accent">
+            <div class="kpi-label">対象期間 経費合計</div>
+            <div class="kpi-val num" id="kpiTotal">¥0</div>
+            <div class="kpi-sub" id="kpiPeriodLbl">通期</div>
+          </div>
+          <div class="kpi-card gold-accent" style="cursor:pointer" onclick="filterToReview()">
+            <div class="kpi-label">未確認・要修正</div>
+            <div class="kpi-val num" id="kpiReview">0件</div>
+            <div class="kpi-sub">タップで確認へ</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">登録済み証憑数</div>
+            <div class="kpi-val num" id="kpiCount">0枚</div>
+            <div class="kpi-sub" id="kpiTaxBreakdown">10%: ¥0 / 8%: ¥0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">インボイス適格率</div>
+            <div class="kpi-val num" id="kpiInvoiceRate">0%</div>
+            <div class="kpi-sub" id="kpiInvoiceCount">適格: 0件</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">勘定科目別 支出構成（タップで絞り込み）</h2>
+            <button class="btn btn-outline btn-sm" onclick="switchTab('export')">集計出力</button>
+          </div>
+          <div id="catChartArea"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">🏪 店舗別 支出ランキング（対象期間）</h2>
+            <button class="btn btn-outline btn-sm" onclick="switchTab('stores')">店舗一覧へ</button>
+          </div>
+          <div id="storeChartArea"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">月次支出推移（会計年度内）</h2></div>
+          <div id="monthlyChartArea" class="monthly-bars"></div>
+        </div>
+
+        <div class="card" id="yoyCard">
+          <div class="card-head">
+            <h2 class="card-title">📈 前期 vs 今期 比較（年間）</h2>
+            <span id="yoyDiffBadge" class="badge badge-navy num">比較データなし</span>
+          </div>
+          <div id="yoyArea"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">最近の登録履歴</h2>
+            <button class="btn btn-outline btn-sm" onclick="switchTab('list')">すべて見る</button>
+          </div>
+          <div id="recentList"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: RECEIPT LIST -->
+      <section id="view-list" class="view">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">領収書・請求書一覧</h2>
+            <button id="listNewBtn" class="btn btn-gold btn-sm" onclick="openEditor()">＋ 新規登録</button>
+          </div>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <input type="text" id="searchQuery" placeholder="店舗名・摘要・金額・インボイス番号で検索..." oninput="renderList()" style="padding:9px 11px;border:1.5px solid var(--border);border-radius:10px;font-size:14px;">
+            <div class="form-row-2">
+              <select id="filterCat" onchange="renderList()" style="padding:9px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;"></select>
+              <select id="filterStatus" onchange="renderList()" style="padding:9px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;">
+                <option value="all">すべてのステータス</option>
+                <option value="confirmed">確定済</option>
+                <option value="review">要確認</option>
+              </select>
+            </div>
+          </div>
+          <div id="fullList"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: STORES MASTER -->
+      <section id="view-stores" class="view">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">🏪 店舗一覧（インボイス・科目別集計）</h2>
+            <button class="btn btn-outline btn-sm" onclick="exportStoresCSV()">店舗一覧CSV</button>
+          </div>
+          <p class="hint" style="margin-bottom:10px;">上部の「第N期・月」や勘定科目で絞り込み、毎月・毎年どの店舗でいくら使ったかをインボイス番号付きで確認できます。</p>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <input type="text" id="storeSearch" placeholder="店舗名・インボイス番号（T...）で検索..." oninput="renderStores()" style="width:100%;padding:9px 11px;border:1.5px solid var(--border);border-radius:10px;font-size:14px;">
+            <div class="form-row-2">
+              <select id="storePeriodScope" onchange="renderStores()" style="padding:9px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;">
+                <option value="filtered">選択中の期・月で集計（毎月/毎年）</option>
+                <option value="all">全期間累計で集計</option>
+              </select>
+              <select id="storeFilterCat" onchange="renderStores()" style="padding:9px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;">
+                <option value="all">すべての勘定科目</option>
+              </select>
+            </div>
+          </div>
+          <div id="storesList"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: EXPORT & API -->
+      <section id="view-export" class="view">
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">税理士提出・国内主要会計ソフト連携出力</h2></div>
+          <div class="form-grid">
+            <div class="form-row-2">
+              <div class="field">
+                <label>出力フォーマット</label>
+                <select id="exportFormat" onchange="onExportFormatChange()">
+                  <option value="standard">HIRObill 標準仕訳CSV（汎用・税理士提出用）</option>
+                  <option value="yayoi">弥生会計 インポート形式（仕訳日記帳CSV 25項目固定）</option>
+                  <option value="freee">freee会計 互換CSV</option>
+                  <option value="mf">マネーフォワード クラウド会計 互換CSV</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>CSV文字コード</label>
+                <select id="exportEncoding">
+                  <option value="utf8">UTF-8（BOM付き・Excel/クラウド会計推奨）</option>
+                  <option value="sjis">Shift_JIS（弥生会計デスクトップ版向け）</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>対象ステータス</label>
+                <select id="exportStatusFilter">
+                  <option value="confirmed">確定済のみ（推奨）</option>
+                  <option value="all">すべて（要確認含む）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>二重出力防止フィルタ</label>
+                <select id="exportUnexportedOnly">
+                  <option value="false">全件出力</option>
+                  <option value="true">未出力のみ（二重計上防止）</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <button class="btn btn-primary btn-block" onclick="exportCSV()">📄 CSVダウンロード</button>
+              <button class="btn btn-gold btn-block" onclick="exportExcel()">📊 Excel台帳（3シート）</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">外部API / Webhook連携</h2></div>
+          <p class="hint" style="margin-bottom:10px;">会計ソフト連携ツール（Make / Zapier / GAS / 独自API等）へ仕訳JSONを自動・手動送信できます。</p>
+          <div class="form-grid">
+            <div class="field">
+              <label>Webhook 送信先URL（POST JSON）</label>
+              <input type="url" id="cfgWebhookUrl" placeholder="https://hook.example.com/hirobill">
+            </div>
+            <div class="field">
+              <label>API認証トークン（Bearer Token・任意）</label>
+              <input type="password" id="cfgApiToken" placeholder="Bearerトークン">
+            </div>
+            <div class="form-row-2">
+              <button class="btn btn-outline btn-block" onclick="saveApiSettings()">API設定を保存</button>
+              <button class="btn btn-primary btn-block" onclick="sendWebhookNow()">🚀 対象データをAPI送信</button>
+            </div>
+            <button class="btn btn-outline btn-block btn-sm" onclick="exportApiJSON()">{} REST API形式JSONをダウンロード</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">データバックアップ・復元（JSON）</h2></div>
+          <div class="form-row-2">
+            <button class="btn btn-outline btn-block" onclick="exportBackupJSON()">💾 バックアップ保存</button>
+            <button class="btn btn-outline btn-block" onclick="document.getElementById('restoreInput').click()">📂 バックアップ復元</button>
+          </div>
+          <input type="file" id="restoreInput" accept=".json" style="display:none" onchange="importBackupJSON(event)">
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS & USER APPROVAL -->
+      <section id="view-settings" class="view">
+        <!-- Admin Approval Panel -->
+        <div class="card" id="adminApprovalCard" style="display:none;border-color:var(--gold-bright);">
+          <div class="card-head">
+            <h2 class="card-title">👑 承認・ユーザー管理（管理者専用）</h2>
+            <button class="btn btn-outline btn-sm" onclick="syncFromCloud(true)">🔄 再読込</button>
+          </div>
+          <p class="hint" style="margin-bottom:10px;">利用申請のあったユーザーを承認すると、そのID/パスワードで全デバイスからログイン・データ同期が可能になります。</p>
+          <div id="userApprovalList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">クラウド同期（マルチデバイス）＆ AI OCR設定</h2></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Firebase Realtime Database URL（マルチデバイス同期用）</label>
+              <input type="url" id="cfgFirebaseUrl" placeholder="https://xxxx-default-rtdb.firebaseio.com">
+              <div class="hint">設定すると、承認管理・領収書データ・店舗一覧がクラウドに自動同期されます。</div>
+            </div>
+            <div class="field">
+              <label>Gemini APIキー（AI OCR実画像読み取り用）</label>
+              <input type="password" id="cfgGeminiKey" placeholder="AIza...">
+            </div>
+            <div class="field">
+              <label>管理者PIN（4文字以上）</label>
+              <input type="text" id="cfgPin">
+            </div>
+            <button class="btn btn-gold btn-block" onclick="saveSystemSettings()">システム設定を保存＆同期</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">🏢 自社 会社マスター・会計年度（第N期・決算月）</h2></div>
+          <div class="form-grid">
+            <div class="field"><label>会社名・屋号</label><input type="text" id="cfgCompany" placeholder="例: 株式会社HIROes"></div>
+            <div class="form-row-2">
+              <div class="field"><label>代表者名</label><input type="text" id="cfgRep" placeholder="例: 中井 裕士"></div>
+              <div class="field"><label>法人番号（13桁）</label><input type="text" id="cfgCorpNo" class="num" placeholder="1234567890123"></div>
+            </div>
+            <div class="field"><label>自社インボイス登録番号（T+13桁）</label><input type="text" id="cfgInvoice" class="num" placeholder="T1234567890123"></div>
+            <div class="form-row-2">
+              <div class="field"><label>郵便番号</label><input type="text" id="cfgZip" class="num" placeholder="651-1412"></div>
+              <div class="field"><label>電話番号</label><input type="tel" id="cfgPhone" class="num" placeholder="080-0000-0000"></div>
+            </div>
+            <div class="field"><label>所在地・住所</label><input type="text" id="cfgAddress" placeholder="兵庫県西宮市..."></div>
+            <div class="field"><label>連絡先メールアドレス</label><input type="email" id="cfgEmail" placeholder="info@example.com"></div>
+            <div class="form-row-2">
+              <div class="field"><label>現在の期数（第N期）</label><input type="number" id="cfgCurrentTerm" min="1" max="100" class="num"></div>
+              <div class="field">
+                <label>決算月（終了月）</label>
+                <select id="cfgClosingMonth" onchange="updateClosingPreview()">
+                  <option value="1">1月決算（2月〜翌1月）</option><option value="2">2月決算（3月〜翌2月）</option>
+                  <option value="3">3月決算（4月〜翌3月）</option><option value="4">4月決算（5月〜翌4月）</option>
+                  <option value="5">5月決算（6月〜翌5月）</option><option value="6">6月決算（7月〜翌6月）</option>
+                  <option value="7">7月決算（8月〜翌7月）</option><option value="8">8月決算（9月〜翌8月）</option>
+                  <option value="9">9月決算（10月〜翌9月）</option><option value="10">10月決算（11月〜翌10月）</option>
+                  <option value="11">11月決算（12月〜翌11月）</option><option value="12">12月決算（1月〜12月）</option>
+                </select>
+              </div>
+            </div>
+            <div class="hint" id="closingPreviewHint"></div>
+            <button class="btn btn-primary btn-block" onclick="saveCompanySettings()">会社マスター・会計年度を保存＆全データを再紐付け</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 class="card-title">勘定科目マスター</h2></div>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <input type="text" id="newCatName" placeholder="新しい勘定科目名..." style="flex:1;padding:9px;border:1.5px solid var(--border);border-radius:10px;">
+            <button class="btn btn-primary btn-sm" onclick="addCategory()">追加</button>
+          </div>
+          <div id="catTags" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">操作ログ（監査証跡）</h2>
+            <button class="btn btn-outline btn-sm" onclick="exportAuditLogs()">ログCSV出力</button>
+          </div>
+          <div id="auditLogList" style="max-height:200px;overflow-y:auto;font-size:12px;"></div>
+        </div>
+
+        <button class="btn btn-danger btn-block" onclick="logout()">ログアウト</button>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Mobile Bottom Navigation -->
+<nav class="bottom-nav">
+  <button class="bnav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')"><span class="ico">📊</span><span>ホーム</span></button>
+  <button class="bnav-btn" data-tab="list" onclick="switchTab('list')"><span class="ico">🧾</span><span>一覧</span></button>
+  <button id="fabNewBtn" class="bnav-fab" onclick="openEditor()" aria-label="新規登録">＋</button>
+  <button class="bnav-btn" data-tab="stores" onclick="switchTab('stores')"><span class="ico">🏪</span><span>店舗</span></button>
+  <button class="bnav-btn" data-tab="export" onclick="switchTab('export')"><span class="ico">📤</span><span>出力</span></button>
+  <button class="bnav-btn" data-tab="settings" onclick="switchTab('settings')"><span class="ico">⚙️</span><span>設定</span></button>
+</nav>
+
+<!-- Receipt Editor Modal -->
+<div id="editorModal" class="modal-backdrop">
+  <div class="modal-sheet">
+    <div class="card-head" style="margin-bottom:12px;">
+      <h2 class="card-title" id="editorTitle">領収書 登録・確認</h2>
+      <button class="btn btn-outline btn-sm" onclick="closeEditor()">✕ 閉じる</button>
+    </div>
+    <div id="dupAlert" class="alert-box alert-danger" style="display:none;"></div>
+
+    <div class="editor-2pane">
+      <div>
+        <div class="preview-box" id="previewBox">
+          <span style="color:#94A3B8;font-size:13px;">領収書画像が未選択です</span>
+          <img id="previewImg" style="display:none;" alt="領収書プレビュー">
+          <div class="preview-tools" id="previewTools" style="display:none;">
+            <button type="button" onclick="rotatePreview()">↻ 90°回転</button>
+            <button type="button" onclick="toggleZoomPreview()">🔍 拡大</button>
+          </div>
+        </div>
+        <div class="form-row-2" style="margin-bottom:8px;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="triggerCamera()">📷 撮影</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="triggerFile()">📁 ファイル選択</button>
+        </div>
+        <button type="button" class="btn btn-gold btn-block btn-sm" id="ocrBtn" onclick="runAIOCR()" style="margin-bottom:12px;">✨ AI OCRで自動読み取り</button>
+      </div>
+
+      <div class="form-grid">
+        <input type="hidden" id="edId">
+        <input type="hidden" id="edFileHash">
+        <div class="form-row-2">
+          <div class="field">
+            <label>取引日 *</label>
+            <input type="date" id="edDate" class="num" onchange="updateTermHint()">
+            <div class="hint" id="edTermHint">判定: 第1期</div>
+          </div>
+          <div class="field">
+            <label>合計金額（税込）*</label>
+            <input type="number" id="edAmount" class="num" placeholder="0" oninput="autoCalcTax()">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>店舗・発行元名 * <span id="ruleBadge" class="badge badge-gold" style="display:none;">マスタ自動提案</span></label>
+          <input type="text" id="edStore" list="storeDatalist" placeholder="例: セブン-イレブン、タクシー" oninput="suggestFromStoreMaster()">
+          <datalist id="storeDatalist"></datalist>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field"><label>10%対象（税込）</label><input type="number" id="edAmt10" class="num" value="0" oninput="recalcFromSplitTax()"></div>
+          <div class="field"><label>8%軽減対象（税込）</label><input type="number" id="edAmt8" class="num" value="0" oninput="recalcFromSplitTax()"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label>インボイス登録番号</label>
+            <input type="text" id="edInvoice" class="num" placeholder="T1234567890123" oninput="validateInvoiceField()">
+            <div class="hint" id="edInvoiceHint">T + 13桁の数字</div>
+          </div>
+          <div class="field">
+            <label>支払方法（貸方）</label>
+            <select id="edPayment">
+              <option value="現金">現金</option><option value="クレジットカード">クレジットカード</option>
+              <option value="普通預金">普通預金（振込）</option><option value="未払金">未払金</option>
+              <option value="事業主借">事業主借</option><option value="立替金">立替金</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field"><label>勘定科目（借方）</label><select id="edCategory"></select></div>
+          <div class="field">
+            <label>確認ステータス</label>
+            <select id="edStatus"><option value="confirmed">確定済</option><option value="review">要確認</option></select>
+          </div>
+        </div>
+
+        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label style="font-size:12px;font-weight:700;">明細分割（複数科目が混在する場合）</label>
+            <button type="button" class="btn btn-outline btn-sm" onclick="addSplitRow()">＋ 行追加</button>
+          </div>
+          <div id="splitContainer"></div>
+          <div id="splitDiff" class="hint num"></div>
+        </div>
+
+        <div class="field"><label>摘要・メモ</label><input type="text" id="edMemo" placeholder="現場名・用途など"></div>
+
+        <div id="editorSaveActions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="saveReceipt(false)">✓ 保存して確定</button>
+          <button type="button" class="btn btn-gold" style="flex:1;" onclick="saveReceipt(true)">保存して次を登録</button>
+        </div>
+        <button type="button" id="deleteReceiptBtn" class="btn btn-danger btn-block btn-sm" style="display:none;" onclick="deleteCurrentReceipt()">🗑 この領収書を削除</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Notification Modal -->
+<div id="notifModal" class="modal-backdrop">
+  <div class="modal-sheet" style="max-width:520px;">
+    <div class="card-head">
+      <h2 class="card-title">🔔 通知センター</h2>
+      <button class="btn btn-outline btn-sm" onclick="document.getElementById('notifModal').classList.remove('open')">✕ 閉じる</button>
+    </div>
+    <div id="notifList"></div>
+  </div>
+</div>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+
+const STORAGE_KEY = 'HIROBILL_STATE_V2';
+const SESSION_KEY = 'HIROBILL_SESSION_V2';
+const DEFAULT_CATEGORIES = [
+  '旅費交通費','消耗品費','会議費','交際費','通信費','水道光熱費',
+  '新聞図書費','福利厚生費','修繕費','車両費','地代家賃','支払手数料',
+  '材料仕入高','外注工賃','雑費'
+];
+
+let state = loadState();
+let session = loadSession();
+let currentImageData = null;
+let previewAngle = 0;
+let previewZoomed = false;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return {
+    company: { name: '株式会社HIROes', rep: '中井 裕士', corpNo: '', invoiceNo: '', zip: '', address: '', phone: '', email: '', currentTerm: 1, startMonth: 4 },
+    system: {
+      pin: 'HIRO2026',
+      geminiKey: '',
+      firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
+      webhookUrl: '',
+      apiToken: ''
+    },
+    categories: [...DEFAULT_CATEGORIES],
+    storeRules: { 'セブン':'消耗品費', 'ローソン':'消耗品費', 'タクシー':'旅費交通費', 'ENEOS':'車両費', 'スターバックス':'会議費' },
+    storeInvoices: {},
+    users: {}, // { loginId: { id, name, company, pwHash, status: 'pending'|'approved'|'suspended', createdAt } }
+    receipts: [],
+    notifications: [],
+    logs: []
+  };
+}
+
+function loadSession() {
+  try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+}
+function saveSession(s) {
+  session = s;
+  if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
+  else sessionStorage.removeItem(SESSION_KEY);
+}
+
+function saveState(pushCloud = true) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (pushCloud) pushToCloud();
+}
+
+async function hashText(str) {
+  if (!window.crypto || !crypto.subtle) return 'h_' + btoa(unescape(encodeURIComponent(str)));
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function addAuditLog(action, detail) {
+  const who = session ? session.name : 'system';
+  state.logs.unshift({ ts: new Date().toISOString(), user: who, action, detail });
+  if (state.logs.length > 500) state.logs.length = 500;
+}
+
+function addNotification(title, body) {
+  state.notifications.unshift({ id: Date.now(), ts: new Date().toISOString(), title, body, read: false });
+  if (state.notifications.length > 50) state.notifications.length = 50;
+  updateNotifBadge();
+}
+
+// ===== Firebase Realtime Database Sync (REST API - No SDK required) =====
+function getFirebaseBase() {
+  const url = (state.system.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '').trim().replace(/\/+$/, '');
+  return url;
+}
+
+function updateSyncPill() {
+  const pill = document.getElementById('syncPill');
+  const fb = getFirebaseBase();
+  if (!navigator.onLine) {
+    pill.textContent = 'オフライン'; pill.className = 'sync-pill offline';
+  } else if (fb) {
+    pill.textContent = 'クラウド同期中'; pill.className = 'sync-pill';
+  } else {
+    pill.textContent = '端末保存'; pill.className = 'sync-pill offline';
+  }
+}
+
+async function pushToCloud() {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine) return;
+  try {
+    // Sync shared organization data & user approvals
+    const payload = {
+      company: state.company,
+      categories: state.categories,
+      storeRules: state.storeRules,
+      storeInvoices: state.storeInvoices,
+      users: state.users,
+      receipts: state.receipts,
+      logs: state.logs.slice(0, 200),
+      updatedAt: new Date().toISOString()
+    };
+    await fetch(`${base}/hirobill_data.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {}
+}
+
+async function syncFromCloud(showToast = false) {
+  const base = getFirebaseBase();
+  updateSyncPill();
+  if (!base || !navigator.onLine) {
+    if (showToast) toast('Firebase URLが未設定、またはオフラインです');
+    return false;
+  }
+  try {
+    const res = await fetch(`${base}/hirobill_data.json`);
+    if (!res.ok) throw new Error('fetch failed');
+    const data = await res.json();
+    if (data) {
+      if (data.company) state.company = data.company;
+      if (Array.isArray(data.categories)) state.categories = data.categories;
+      if (data.storeRules) state.storeRules = data.storeRules;
+      if (data.storeInvoices) state.storeInvoices = data.storeInvoices;
+      if (data.users) state.users = data.users;
+      if (Array.isArray(data.receipts)) state.receipts = data.receipts;
+      if (Array.isArray(data.logs)) state.logs = data.logs;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      populateFYSelect();
+      renderAll();
+      if (showToast) toast('クラウドから最新データを同期しました');
+    }
+    return true;
+  } catch (e) {
+    if (showToast) toast('クラウド同期に失敗しました（URL・ルールを確認してください）');
+    return false;
+  }
+}
+
+// ===== Auth & Approval Flow =====
+function switchAuthTab(tab, btn) {
+  document.querySelectorAll('.auth-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  ['login', 'apply', 'admin'].forEach(t => {
+    document.getElementById('auth-' + t).style.display = (t === tab) ? 'block' : 'none';
+  });
+  setAuthMsg('');
+}
+function setAuthMsg(msg, isOk = false) {
+  const el = document.getElementById('authMsg');
+  el.textContent = msg;
+  el.className = 'auth-msg' + (isOk ? ' ok' : '');
+}
+
+async function handleApplyUser() {
+  const name = document.getElementById('appName').value.trim();
+  const company = document.getElementById('appCompany').value.trim();
+  const id = document.getElementById('appId').value.trim();
+  const pw = document.getElementById('appPw').value.trim();
+  if (!name || !company || !id || pw.length < 4) {
+    setAuthMsg('全項目（パスワード4文字以上）を入力してください'); return;
+  }
+  await syncFromCloud(false);
+  if (state.users[id]) {
+    setAuthMsg('このログインIDはすでに申請または登録されています'); return;
+  }
+  const pwHash = await hashText(pw);
+  state.users[id] = { id, name, company, pwHash, role: 'member', status: 'pending', createdAt: new Date().toISOString() };
+  addNotification('新規利用申請', `${name}（${company}）から利用申請が届きました`);
+  addAuditLog('APPLY', `利用申請: ${id} (${name})`);
+  saveState(true);
+  setAuthMsg('利用申請を送信しました。管理者の承認後にログインできます。', true);
+}
+
+async function handleUserLogin() {
+  const id = document.getElementById('loginId').value.trim();
+  const pw = document.getElementById('loginPw').value.trim();
+  if (!id || !pw) { setAuthMsg('IDとパスワードを入力してください'); return; }
+  await syncFromCloud(false);
+  const u = state.users[id];
+  if (!u) { setAuthMsg('IDが見つかりません。先に「新規利用申請」を行ってください'); return; }
+  const pwHash = await hashText(pw);
+  if (u.pwHash !== pwHash) { setAuthMsg('パスワードが正しくありません'); return; }
+  if (u.status === 'pending') { setAuthMsg('まだ管理者の承認が完了していません'); return; }
+  if (u.status === 'suspended') { setAuthMsg('このアカウントは利用停止中です'); return; }
+
+  saveSession({ role: u.role || 'member', id: u.id, name: u.name });
+  addAuditLog('LOGIN', `IDログイン: ${u.id}`);
+  saveState(true);
+  enterApp();
+}
+
+async function handleAdminLogin() {
+  const pin = document.getElementById('adminPinInput').value.trim();
+  if (pin !== state.system.pin) { setAuthMsg('管理者PINが正しくありません'); return; }
+  await syncFromCloud(false);
+  saveSession({ role: 'admin', id: 'admin', name: '管理者' });
+  addAuditLog('LOGIN', '管理者PINでログイン');
+  saveState(true);
+  enterApp();
+}
+
+function isViewer() { return session && session.role === 'viewer'; }
+
+function enterApp() {
+  document.getElementById('authScreen').classList.add('hidden');
+  const roleLabel = session.role === 'admin' ? '管理者' : (session.role === 'viewer' ? '閲覧専用' : '一般');
+  document.getElementById('sidebarUser').textContent = `ログイン中: ${session.name}（${roleLabel}）`;
+  document.getElementById('adminApprovalCard').style.display = session.role === 'admin' ? 'block' : 'none';
+
+  // Apply Viewer (Read-only) restrictions
+  const readonly = isViewer();
+  ['sideNewBtn', 'heroActions', 'listNewBtn', 'fabNewBtn'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = readonly ? 'none' : '';
+  });
+
+  populateFYSelect();
+  renderAll();
+  updateNotifBadge();
+  updateSyncPill();
+}
+
+function logout() {
+  saveSession(null);
+  document.getElementById('authScreen').classList.remove('hidden');
+  toast('ログアウトしました');
+}
+
+function updateUserRole(id, role) {
+  if (!state.users[id]) return;
+  state.users[id].role = role;
+  addAuditLog('USER_ROLE', `${id} → ${role}`);
+  saveState(true);
+  toast(`権限を「${role === 'viewer' ? '閲覧専用' : '一般'}」に変更しました`);
+}
+
+function updateUserStatus(id, status) {
+  if (!state.users[id]) return;
+  if (status === 'delete') {
+    delete state.users[id];
+    addAuditLog('USER_DEL', `ユーザー削除: ${id}`);
+  } else {
+    state.users[id].status = status;
+    addAuditLog('USER_STATUS', `${id} → ${status}`);
+  }
+  saveState(true);
+  renderSettings();
+  toast('ユーザー状態を更新しました');
+}
+
+// ===== IndexedDB for Receipt Images =====
+let imgDB = null;
+function initImgDB() {
+  return new Promise((resolve) => {
+    const req = indexedDB.open('HIROBILL_IMAGES_V2', 1);
+    req.onupgradeneeded = (e) => {
+      if (!e.target.result.objectStoreNames.contains('images')) e.target.result.createObjectStore('images');
+    };
+    req.onsuccess = (e) => { imgDB = e.target.result; resolve(); };
+    req.onerror = () => resolve();
+  });
+}
+function saveImageToDB(id, dataUrl) {
+  return new Promise((resolve) => {
+    if (!imgDB || !dataUrl) return resolve();
+    const tx = imgDB.transaction('images', 'readwrite');
+    tx.objectStore('images').put(dataUrl, id);
+    tx.oncomplete = resolve; tx.onerror = resolve;
+  });
+}
+function getImageFromDB(id) {
+  return new Promise((resolve) => {
+    if (!imgDB) return resolve(null);
+    const req = imgDB.transaction('images', 'readonly').objectStore('images').get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => resolve(null);
+  });
+}
+function deleteImageFromDB(id) {
+  if (imgDB) imgDB.transaction('images', 'readwrite').objectStore('images').delete(id);
+  const base = getFirebaseBase();
+  if (base && navigator.onLine) {
+    fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
+  }
+}
+
+function compressImageDataUrl(dataUrl, maxDim = 1024, quality = 0.65) {
+  return new Promise((resolve) => {
+    if (!dataUrl || !dataUrl.startsWith('data:image')) return resolve(dataUrl);
+    const img = new Image();
+    img.onload = () => {
+      let w = img.width, h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+        else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function syncImageToCloud(id, dataUrl) {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine || !dataUrl) return;
+  try {
+    const compressed = await compressImageDataUrl(dataUrl, 1024, 0.65);
+    await fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl: compressed, updatedAt: new Date().toISOString() })
+    });
+  } catch (e) {}
+}
+
+async function fetchImageWithCloudFallback(id) {
+  let local = await getImageFromDB(id);
+  if (local) return local;
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine) return null;
+  try {
+    const res = await fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`);
+    if (!res.ok) return null;
+    const obj = await res.json();
+    if (obj && obj.dataUrl) {
+      await saveImageToDB(id, obj.dataUrl);
+      return obj.dataUrl;
+    }
+  } catch (e) {}
+  return null;
+}
+
+// ===== Fiscal Year =====
+function getCurrentFYStartYear() {
+  const now = new Date();
+  const sm = Number(state.company.startMonth) || 4;
+  return (now.getMonth() + 1) >= sm ? now.getFullYear() : now.getFullYear() - 1;
+}
+function calcTermForDate(dateStr) {
+  if (!dateStr) return state.company.currentTerm;
+  const [y, m] = dateStr.split('-').map(Number);
+  const sm = Number(state.company.startMonth) || 4;
+  const fyStartYear = m >= sm ? y : y - 1;
+  return Math.max(1, Number(state.company.currentTerm) + (fyStartYear - getCurrentFYStartYear()));
+}
+function getFiscalYearRange(term) {
+  const sm = Number(state.company.startMonth) || 4;
+  const startYear = getCurrentFYStartYear() + (term - Number(state.company.currentTerm));
+  const endMonth = sm === 1 ? 12 : sm - 1;
+  const endYear = sm === 1 ? startYear : startYear + 1;
+  return { term, startYear, startMonth: sm, endYear, endMonth, label: `第${term}期 (${startYear}/${sm}〜${endYear}/${endMonth})` };
+}
+function populateFYSelect() {
+  const sel = document.getElementById('fySelect');
+  const prev = sel.value;
+  const terms = new Set([Number(state.company.currentTerm)]);
+  if (state.company.currentTerm > 1) terms.add(state.company.currentTerm - 1);
+  state.receipts.forEach(r => terms.add(calcTermForDate(r.date)));
+  const sorted = [...terms].sort((a, b) => b - a);
+  sel.innerHTML = sorted.map(t => `<option value="${t}">第${t}期</option>`).join('');
+  sel.value = sorted.includes(Number(prev)) ? prev : String(state.company.currentTerm);
+}
+
+// ===== Navigation & Filtering =====
+function switchTab(tab) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + tab).classList.add('active');
+  document.querySelectorAll('.bnav-btn, .side-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'settings') renderSettings();
+  if (tab === 'list') renderList();
+  if (tab === 'stores') renderStores();
+  if (tab === 'dashboard') renderDashboard();
+  if (tab === 'export') {
+    document.getElementById('cfgWebhookUrl').value = state.system.webhookUrl || '';
+    document.getElementById('cfgApiToken').value = state.system.apiToken || '';
+  }
+}
+function filterToReview() {
+  document.getElementById('filterStatus').value = 'review';
+  switchTab('list');
+}
+function filterByStore(storeName) {
+  document.getElementById('searchQuery').value = storeName;
+  document.getElementById('filterCat').value = 'all';
+  document.getElementById('filterStatus').value = 'all';
+  switchTab('list');
+}
+function filterByCategory(catName) {
+  document.getElementById('searchQuery').value = '';
+  document.getElementById('filterCat').value = catName;
+  document.getElementById('filterStatus').value = 'all';
+  switchTab('list');
+}
+function getFilteredReceipts() {
+  const term = Number(document.getElementById('fySelect').value) || Number(state.company.currentTerm);
+  const month = document.getElementById('monthSelect').value;
+  return state.receipts.filter(r => {
+    if (calcTermForDate(r.date) !== term) return false;
+    if (month !== 'all' && Number((r.date || '').split('-')[1]) !== Number(month)) return false;
+    return true;
+  });
+}
+
+// ===== Render Dashboard =====
+function renderDashboard() {
+  document.getElementById('headerCompany').textContent = state.company.name || '会社未設定';
+  const items = getFilteredReceipts();
+  const total = items.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const reviewCnt = items.filter(r => r.status === 'review').length;
+  const sum10 = items.reduce((s, r) => s + Number(r.amt10 || 0), 0);
+  const sum8 = items.reduce((s, r) => s + Number(r.amt8 || 0), 0);
+  const invOk = items.filter(r => /^T\d{13}$/.test(r.invoiceNo || '')).length;
+
+  document.getElementById('kpiTotal').textContent = '¥' + total.toLocaleString();
+  const mVal = document.getElementById('monthSelect').value;
+  const fyTerm = Number(document.getElementById('fySelect').value);
+  document.getElementById('kpiPeriodLbl').textContent = mVal === 'all' ? getFiscalYearRange(fyTerm).label : `第${fyTerm}期 ${mVal}月`;
+  document.getElementById('kpiReview').textContent = reviewCnt + '件';
+  document.getElementById('kpiCount').textContent = items.length + '枚';
+  document.getElementById('kpiTaxBreakdown').textContent = `10%: ¥${sum10.toLocaleString()} / 8%: ¥${sum8.toLocaleString()}`;
+  document.getElementById('kpiInvoiceRate').textContent = (items.length ? Math.round((invOk / items.length) * 100) : 0) + '%';
+  document.getElementById('kpiInvoiceCount').textContent = `適格: ${invOk}件 / ${items.length}件`;
+
+  const catMap = {};
+  items.forEach(r => {
+    if (r.splits && r.splits.length) r.splits.forEach(sp => catMap[sp.category] = (catMap[sp.category] || 0) + Number(sp.amount || 0));
+    else catMap[r.category] = (catMap[r.category] || 0) + Number(r.amount || 0);
+  });
+  const catEntries = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+  const catArea = document.getElementById('catChartArea');
+  if (!catEntries.length) {
+    catArea.innerHTML = '<p class="hint">対象期間の領収書データがありません。</p>';
+  } else {
+    const maxV = catEntries[0][1] || 1;
+    catArea.innerHTML = catEntries.map(([cat, amt]) => `<div class="bar-row" style="cursor:pointer;" onclick="filterByCategory('${escapeHtml(cat)}')" title="タップしてこの科目の明細を表示">
+      <div class="bar-lbl">${escapeHtml(cat)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt/maxV)*100)}%"></div></div>
+      <div class="bar-amt num">¥${amt.toLocaleString()}</div>
+    </div>`).join('');
+  }
+
+  // Store Spending Ranking for selected period
+  const storeChart = document.getElementById('storeChartArea');
+  const periodStores = buildStoreSummary(items).slice(0, 7);
+  if (!periodStores.length) {
+    storeChart.innerHTML = '<p class="hint">対象期間の店舗データがありません。</p>';
+  } else {
+    const smax = periodStores[0].total || 1;
+    storeChart.innerHTML = periodStores.map(s => `<div class="bar-row" style="cursor:pointer;" onclick="filterByStore('${escapeHtml(s.name)}')">
+      <div class="bar-lbl">${escapeHtml(s.name)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.round((s.total/smax)*100)}%"></div></div>
+      <div class="bar-amt num">¥${s.total.toLocaleString()}</div>
+    </div>`).join('');
+  }
+
+  const sm = Number(state.company.startMonth) || 4;
+  const termReceipts = state.receipts.filter(r => calcTermForDate(r.date) === fyTerm);
+  const months = Array.from({ length: 12 }, (_, i) => ((sm - 1 + i) % 12) + 1);
+  const mTotals = months.map(m => termReceipts.filter(r => Number((r.date || '').split('-')[1]) === m).reduce((s, r) => s + Number(r.amount || 0), 0));
+  const mMax = Math.max(...mTotals, 1);
+  const curM = new Date().getMonth() + 1;
+  document.getElementById('monthlyChartArea').innerHTML = months.map((m, idx) => `<div class="m-col" title="${m}月: ¥${mTotals[idx].toLocaleString()}">
+    <div class="m-bar ${m === curM ? 'current' : ''}" style="height:${Math.max(Math.round((mTotals[idx]/mMax)*92), 3)}px"></div>
+    <div class="m-lbl">${m}月</div>
+  </div>`).join('');
+
+  // YoY Comparison (Current Term vs Previous Term)
+  const prevTerm = fyTerm - 1;
+  const curTermItems = state.receipts.filter(r => calcTermForDate(r.date) === fyTerm);
+  const prevTermItems = prevTerm >= 1 ? state.receipts.filter(r => calcTermForDate(r.date) === prevTerm) : [];
+  const curTermSum = curTermItems.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const prevTermSum = prevTermItems.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const yoyBadge = document.getElementById('yoyDiffBadge');
+  const yoyArea = document.getElementById('yoyArea');
+  if (prevTerm < 1) {
+    yoyBadge.textContent = '第1期（前期なし）';
+    yoyArea.innerHTML = '<p class="hint">第2期以降になると、前期との年間比較グラフが表示されます。</p>';
+  } else {
+    const diff = curTermSum - prevTermSum;
+    const pct = prevTermSum > 0 ? Math.round((diff / prevTermSum) * 100) : (curTermSum > 0 ? 100 : 0);
+    yoyBadge.textContent = `${diff >= 0 ? '+' : ''}¥${diff.toLocaleString()} (${diff >= 0 ? '+' : ''}${pct}%)`;
+    yoyBadge.className = 'badge num ' + (diff > 0 ? 'badge-gold' : 'badge-ok');
+    const ymax = Math.max(curTermSum, prevTermSum, 1);
+    yoyArea.innerHTML = `
+      <div class="bar-row">
+        <div class="bar-lbl">前期（第${prevTerm}期）</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((prevTermSum/ymax)*100)}%;background:#94A3B8;"></div></div>
+        <div class="bar-amt num">¥${prevTermSum.toLocaleString()}</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl">今期（第${fyTerm}期）</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((curTermSum/ymax)*100)}%"></div></div>
+        <div class="bar-amt num">¥${curTermSum.toLocaleString()}</div>
+      </div>`;
+  }
+
+  const recent = [...items].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5);
+  document.getElementById('recentList').innerHTML = recent.length ? recent.map(renderReceiptRow).join('') : '<p class="hint">まだ領収書が登録されていません。</p>';
+}
+
+function renderReceiptRow(r) {
+  const invOk = /^T\d{13}$/.test(r.invoiceNo || '');
+  return `<div class="list-item" onclick="openEditor('${r.id}')">
+    <div class="r-thumb">${r.hasImage ? '🖼️' : '🧾'}</div>
+    <div class="r-body">
+      <div class="r-title">${escapeHtml(r.store || '店舗名未入力')}</div>
+      <div class="r-meta">
+        <span class="num">${r.date || '-'}</span>
+        <span class="badge badge-navy">${escapeHtml(r.category || '未分類')}</span>
+        ${invOk ? '<span class="badge badge-ok">適格</span>' : ''}
+        ${r.exportedAt ? '<span class="badge badge-gold">出力済</span>' : ''}
+        ${r.status === 'review' ? '<span class="badge badge-warn">要確認</span>' : ''}
+      </div>
+    </div>
+    <div class="r-right">
+      <div class="r-amt num">¥${Number(r.amount || 0).toLocaleString()}</div>
+      <div style="font-size:10px;color:var(--muted);">${escapeHtml(r.payment || '')}</div>
+    </div>
+  </div>`;
+}
+
+// ===== Render Receipt List =====
+function renderList() {
+  const catSel = document.getElementById('filterCat');
+  const prev = catSel.value;
+  catSel.innerHTML = '<option value="all">すべての勘定科目</option>' +
+    state.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  if ([...catSel.options].some(o => o.value === prev)) catSel.value = prev;
+
+  const q = (document.getElementById('searchQuery').value || '').toLowerCase();
+  const fc = catSel.value;
+  const fs = document.getElementById('filterStatus').value;
+  const items = getFilteredReceipts().filter(r => {
+    if (fc !== 'all' && r.category !== fc) return false;
+    if (fs !== 'all' && r.status !== fs) return false;
+    if (q && !`${r.store} ${r.memo} ${r.amount} ${r.invoiceNo} ${r.category}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  document.getElementById('fullList').innerHTML = items.length ? items.map(renderReceiptRow).join('') : '<p class="hint">条件に一致する領収書はありません。</p>';
+}
+
+// ===== Render Stores Master (Period + Category Breakdown) =====
+function buildStoreSummary(sourceReceipts = null, filterCat = 'all') {
+  const list = sourceReceipts || state.receipts;
+  const map = {};
+  list.forEach(r => {
+    const name = (r.store || '').trim();
+    if (!name) return;
+    const lines = (r.splits && r.splits.length) ? r.splits : [{ category: r.category || '未分類', amount: Number(r.amount || 0) }];
+    const matchedLines = filterCat === 'all' ? lines : lines.filter(ln => ln.category === filterCat);
+    if (!matchedLines.length) return;
+    const addAmt = matchedLines.reduce((s, ln) => s + Number(ln.amount || 0), 0);
+
+    if (!map[name]) {
+      map[name] = {
+        name,
+        invoiceNo: (state.storeInvoices && state.storeInvoices[name]) || '',
+        defaultCat: (state.storeRules && state.storeRules[name]) || r.category || state.categories[0],
+        count: 0,
+        total: 0,
+        catTotals: {},
+        lastDate: ''
+      };
+    }
+    map[name].count += 1;
+    map[name].total += addAmt;
+    matchedLines.forEach(ln => {
+      map[name].catTotals[ln.category] = (map[name].catTotals[ln.category] || 0) + Number(ln.amount || 0);
+    });
+    if (r.invoiceNo && /^T\d{13}$/.test(r.invoiceNo)) map[name].invoiceNo = r.invoiceNo;
+    if ((r.date || '') > map[name].lastDate) map[name].lastDate = r.date || '';
+  });
+  return Object.values(map).sort((a, b) => b.total - a.total);
+}
+
+function renderStores() {
+  const catSel = document.getElementById('storeFilterCat');
+  const prevCat = catSel.value || 'all';
+  catSel.innerHTML = '<option value="all">すべての勘定科目</option>' +
+    state.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  if ([...catSel.options].some(o => o.value === prevCat)) catSel.value = prevCat;
+
+  const scope = document.getElementById('storePeriodScope').value;
+  const src = scope === 'filtered' ? getFilteredReceipts() : state.receipts;
+  const q = (document.getElementById('storeSearch').value || '').toLowerCase();
+  const stores = buildStoreSummary(src, catSel.value).filter(s => !q || `${s.name} ${s.invoiceNo} ${s.defaultCat}`.toLowerCase().includes(q));
+  const cont = document.getElementById('storesList');
+  if (!stores.length) {
+    cont.innerHTML = '<p class="hint">対象条件の店舗データがありません。</p>';
+    return;
+  }
+  cont.innerHTML = stores.map(s => {
+    const invOk = /^T\d{13}$/.test(s.invoiceNo || '');
+    const catChips = Object.entries(s.catTotals).sort((a,b) => b[1] - a[1])
+      .map(([c, v]) => `<span class="badge badge-navy num">${escapeHtml(c)}: ¥${v.toLocaleString()}</span>`).join(' ');
+    return `<div class="list-item" style="cursor:default;flex-direction:column;align-items:stretch;gap:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <div style="min-width:0;">
+          <div class="r-title" style="cursor:pointer;text-decoration:underline;" onclick="filterByStore('${escapeHtml(s.name)}')">${escapeHtml(s.name)}</div>
+          <div class="r-meta">
+            ${invOk ? `<span class="badge badge-ok num">適格 ${escapeHtml(s.invoiceNo)}</span>` : '<span class="badge badge-warn">インボイス未登録</span>'}
+            <span class="num">${s.count}件 / 最終: ${s.lastDate}</span>
+          </div>
+        </div>
+        <div class="r-right">
+          <div class="r-amt num">¥${s.total.toLocaleString()}</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;">${catChips}</div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <select onchange="updateStoreRule('${escapeHtml(s.name)}', this.value)" style="flex:1;padding:6px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+          ${state.categories.map(c => `<option value="${escapeHtml(c)}" ${c === s.defaultCat ? 'selected' : ''}>自動科目: ${escapeHtml(c)}</option>`).join('')}
+        </select>
+        <button class="btn btn-outline btn-sm" onclick="filterByStore('${escapeHtml(s.name)}')">明細を見る</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function updateStoreRule(storeName, cat) {
+  state.storeRules[storeName] = cat;
+  saveState(true);
+  toast(`「${storeName}」の自動科目を「${cat}」に設定しました`);
+}
+
+function exportStoresCSV() {
+  const stores = buildStoreSummary();
+  if (!stores.length) { toast('店舗データがありません'); return; }
+  const rows = [['店舗名', 'インボイス登録番号', '適格区分', '自動勘定科目', '登録件数', '累計金額', '最終利用日']];
+  stores.forEach(s => {
+    const ok = /^T\d{13}$/.test(s.invoiceNo || '');
+    rows.push([s.name, s.invoiceNo, ok ? '適格' : '未登録', s.defaultCat, s.count, s.total, s.lastDate]);
+  });
+  const csv = '\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n');
+  downloadBlob(csv, `HIRObill_店舗インボイス一覧_${new Date().toISOString().slice(0,10)}.csv`, 'text/csv;charset=utf-8;');
+  toast('店舗一覧CSVをダウンロードしました');
+}
+
+// ===== Camera / File Upload & SHA-256 =====
+function triggerCamera() { document.getElementById('cameraInput').click(); }
+function triggerFile() { document.getElementById('fileInput').click(); }
+
+async function computeSHA256(buf) {
+  if (!window.crypto || !crypto.subtle) return 'len-' + buf.byteLength;
+  const h = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function handleFileSelected(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const fileHash = await computeSHA256(await file.arrayBuffer());
+  if (!document.getElementById('editorModal').classList.contains('open')) await openEditor();
+
+  document.getElementById('edFileHash').value = fileHash;
+  const dup = state.receipts.find(r => r.fileHash && r.fileHash === fileHash && r.id !== document.getElementById('edId').value);
+  const dupBox = document.getElementById('dupAlert');
+  if (dup) {
+    dupBox.textContent = `⚠️ 重複検知（完全一致）: この画像は登録済みです（${dup.date} / ${dup.store} / ¥${Number(dup.amount).toLocaleString()}）`;
+    dupBox.style.display = 'block';
+    addNotification('重複画像を検知', `${dup.store}（¥${Number(dup.amount).toLocaleString()}）と同一ファイル`);
+  } else {
+    dupBox.style.display = 'none';
+  }
+  const reader = new FileReader();
+  reader.onload = () => { currentImageData = reader.result; showPreview(currentImageData); toast('画像を読み込みました'); };
+  reader.readAsDataURL(file);
+}
+
+function showPreview(dataUrl) {
+  const img = document.getElementById('previewImg');
+  const box = document.getElementById('previewBox');
+  const tools = document.getElementById('previewTools');
+  previewAngle = 0; previewZoomed = false;
+  if (dataUrl && dataUrl.startsWith('data:image')) {
+    img.src = dataUrl; img.style.display = 'block'; img.style.transform = 'none';
+    box.querySelector('span').style.display = 'none'; tools.style.display = 'flex';
+  } else {
+    img.style.display = 'none';
+    box.querySelector('span').textContent = dataUrl ? 'PDFファイル選択済み' : '領収書画像が未選択です';
+    box.querySelector('span').style.display = 'block'; tools.style.display = 'none';
+  }
+}
+function rotatePreview() {
+  previewAngle = (previewAngle + 90) % 360;
+  document.getElementById('previewImg').style.transform = `rotate(${previewAngle}deg) scale(${previewZoomed ? 1.7 : 1})`;
+}
+function toggleZoomPreview() {
+  previewZoomed = !previewZoomed;
+  document.getElementById('previewImg').style.transform = `rotate(${previewAngle}deg) scale(${previewZoomed ? 1.7 : 1})`;
+}
+
+// ===== AI OCR =====
+async function runAIOCR() {
+  if (!currentImageData || !currentImageData.startsWith('data:image')) { toast('先に領収書画像を選択してください'); return; }
+  const btn = document.getElementById('ocrBtn');
+  btn.disabled = true; btn.textContent = '⏳ AI OCR解析中...';
+  try {
+    const apiKey = (state.system.geminiKey || '').trim();
+    if (!apiKey) {
+      toast('Gemini APIキー未設定（設定画面で入力すると自動読取が有効になります）');
+      document.getElementById('edStatus').value = 'review';
+      return;
+    }
+    const base64 = currentImageData.split(',')[1];
+    const mime = currentImageData.substring(5, currentImageData.indexOf(';'));
+    const prompt = `この領収書・請求書画像から以下をJSONのみ（マークダウン不要）で抽出してください。
+{"date":"YYYY-MM-DD","store":"店舗名","amount":0,"amt10":0,"amt8":0,"invoiceNo":"T+13桁または空文字","category":"${state.categories.join('|')}から1つ","memo":"品目要約"}`;
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }] })
+    });
+    const data = await res.json();
+    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const m = txt.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('no json');
+    const p = JSON.parse(m[0]);
+    if (p.date) document.getElementById('edDate').value = p.date;
+    if (p.store) document.getElementById('edStore').value = p.store;
+    if (p.amount) document.getElementById('edAmount').value = p.amount;
+    if (p.amt10 != null) document.getElementById('edAmt10').value = p.amt10;
+    if (p.amt8 != null) document.getElementById('edAmt8').value = p.amt8;
+    if (p.invoiceNo) document.getElementById('edInvoice').value = p.invoiceNo;
+    if (p.category && state.categories.includes(p.category)) document.getElementById('edCategory').value = p.category;
+    if (p.memo) document.getElementById('edMemo').value = p.memo;
+    updateTermHint(); validateInvoiceField();
+    addNotification('AI OCR解析完了', `${p.store || '領収書'} ¥${Number(p.amount || 0).toLocaleString()}`);
+    toast('AI OCRで項目を自動抽出しました');
+  } catch (e) {
+    toast('OCR解析エラー: 手動で確認してください');
+    document.getElementById('edStatus').value = 'review';
+  } finally {
+    btn.disabled = false; btn.textContent = '✨ AI OCRで自動読み取り';
+  }
+}
+
+// ===== Editor Modal =====
+async function openEditor(id = null) {
+  document.getElementById('edCategory').innerHTML = state.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  document.getElementById('storeDatalist').innerHTML = buildStoreSummary().map(s => `<option value="${escapeHtml(s.name)}">`).join('');
+  document.getElementById('dupAlert').style.display = 'none';
+  document.getElementById('ruleBadge').style.display = 'none';
+  document.getElementById('splitContainer').innerHTML = '';
+  document.getElementById('splitDiff').textContent = '';
+
+  if (id) {
+    const r = state.receipts.find(x => x.id === id);
+    if (!r) return;
+    document.getElementById('editorTitle').textContent = '領収書 確認・編集';
+    document.getElementById('edId').value = r.id;
+    document.getElementById('edFileHash').value = r.fileHash || '';
+    document.getElementById('edDate').value = r.date || '';
+    document.getElementById('edStore').value = r.store || '';
+    document.getElementById('edAmount').value = r.amount || 0;
+    document.getElementById('edAmt10').value = r.amt10 || 0;
+    document.getElementById('edAmt8').value = r.amt8 || 0;
+    document.getElementById('edInvoice').value = r.invoiceNo || '';
+    document.getElementById('edPayment').value = r.payment || '現金';
+    document.getElementById('edCategory').value = r.category || state.categories[0];
+    document.getElementById('edStatus').value = r.status || 'confirmed';
+    document.getElementById('edMemo').value = r.memo || '';
+    document.getElementById('deleteReceiptBtn').style.display = 'block';
+    (r.splits || []).forEach(sp => addSplitRow(sp.category, sp.amount));
+    currentImageData = r.hasImage ? await fetchImageWithCloudFallback(r.id) : null;
+    showPreview(currentImageData);
+  } else {
+    document.getElementById('editorTitle').textContent = '領収書 新規登録';
+    document.getElementById('edId').value = '';
+    document.getElementById('edFileHash').value = '';
+    document.getElementById('edDate').value = new Date().toISOString().slice(0, 10);
+    document.getElementById('edStore').value = '';
+    document.getElementById('edAmount').value = '';
+    document.getElementById('edAmt10').value = 0;
+    document.getElementById('edAmt8').value = 0;
+    document.getElementById('edInvoice').value = '';
+    document.getElementById('edPayment').value = '現金';
+    document.getElementById('edCategory').value = state.categories[0];
+    document.getElementById('edStatus').value = 'confirmed';
+    document.getElementById('edMemo').value = '';
+    document.getElementById('deleteReceiptBtn').style.display = 'none';
+    currentImageData = null;
+    showPreview(null);
+  }
+  const readonly = isViewer();
+  document.getElementById('editorSaveActions').style.display = readonly ? 'none' : 'flex';
+  if (readonly) document.getElementById('deleteReceiptBtn').style.display = 'none';
+  document.getElementById('ocrBtn').style.display = readonly ? 'none' : 'block';
+  updateTermHint(); validateInvoiceField();
+  document.getElementById('editorModal').classList.add('open');
+}
+function closeEditor() { document.getElementById('editorModal').classList.remove('open'); }
+function updateTermHint() { document.getElementById('edTermHint').textContent = `自動判定: 第${calcTermForDate(document.getElementById('edDate').value)}期`; }
+function autoCalcTax() {
+  const amt = Number(document.getElementById('edAmount').value) || 0;
+  const a8 = Number(document.getElementById('edAmt8').value) || 0;
+  document.getElementById('edAmt10').value = Math.max(0, amt - a8);
+  updateSplitDiff();
+}
+function recalcFromSplitTax() {
+  document.getElementById('edAmount').value = (Number(document.getElementById('edAmt10').value) || 0) + (Number(document.getElementById('edAmt8').value) || 0);
+  updateSplitDiff();
+}
+function validateInvoiceField() {
+  const inp = document.getElementById('edInvoice');
+  const val = inp.value.trim().toUpperCase();
+  const hint = document.getElementById('edInvoiceHint');
+  if (!val) { inp.classList.remove('err'); hint.textContent = 'T + 13桁の数字（任意）'; return; }
+  if (/^T\d{13}$/.test(val)) { inp.classList.remove('err'); hint.textContent = '✓ 適格請求書登録番号 OK'; }
+  else { inp.classList.add('err'); hint.textContent = '⚠️ T + 数字13桁で入力してください'; }
+}
+function suggestFromStoreMaster() {
+  const store = document.getElementById('edStore').value.trim();
+  const badge = document.getElementById('ruleBadge');
+  let matched = false;
+  for (const [kw, cat] of Object.entries(state.storeRules || {})) {
+    if (store && store.includes(kw) && state.categories.includes(cat)) {
+      document.getElementById('edCategory').value = cat; matched = true; break;
+    }
+  }
+  if (state.storeInvoices && state.storeInvoices[store] && !document.getElementById('edInvoice').value) {
+    document.getElementById('edInvoice').value = state.storeInvoices[store];
+    validateInvoiceField(); matched = true;
+  }
+  badge.style.display = matched ? 'inline-block' : 'none';
+}
+function addSplitRow(cat = '', amt = '') {
+  const row = document.createElement('div');
+  row.className = 'split-row';
+  row.innerHTML = `<select class="sp-cat" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+    ${state.categories.map(c => `<option value="${escapeHtml(c)}" ${c === cat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+  </select>
+  <input type="number" class="sp-amt num" placeholder="金額" value="${amt}" oninput="updateSplitDiff()" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+  <button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove();updateSplitDiff();">×</button>`;
+  document.getElementById('splitContainer').appendChild(row);
+  updateSplitDiff();
+}
+function updateSplitDiff() {
+  const rows = [...document.querySelectorAll('#splitContainer .split-row')];
+  const el = document.getElementById('splitDiff');
+  if (!rows.length) { el.textContent = ''; return; }
+  const diff = (Number(document.getElementById('edAmount').value) || 0) - rows.reduce((s, r) => s + (Number(r.querySelector('.sp-amt').value) || 0), 0);
+  el.textContent = diff === 0 ? '✓ 分割合計が一致しています' : `残額: ¥${diff.toLocaleString()}`;
+  el.style.color = diff === 0 ? 'var(--success)' : 'var(--danger)';
+}
+
+async function saveReceipt(openNext) {
+  const date = document.getElementById('edDate').value;
+  const store = document.getElementById('edStore').value.trim();
+  const amount = Number(document.getElementById('edAmount').value) || 0;
+  if (!date || !store || amount <= 0) { toast('取引日・店舗名・合計金額は必須です'); return; }
+
+  const id = document.getElementById('edId').value || ('RB-' + Date.now());
+  const simDup = state.receipts.find(r => r.id !== id && r.date === date && r.store === store && Number(r.amount) === amount);
+  if (simDup && !confirm(`同日・同店舗・同金額（${date} / ${store} / ¥${amount.toLocaleString()}）が既に存在します。別取引として登録しますか？`)) return;
+
+  const splits = [...document.querySelectorAll('#splitContainer .split-row')].map(row => ({
+    category: row.querySelector('.sp-cat').value, amount: Number(row.querySelector('.sp-amt').value) || 0
+  })).filter(sp => sp.amount > 0);
+
+  const invNo = document.getElementById('edInvoice').value.trim().toUpperCase();
+  const rec = {
+    id, date, store, amount,
+    amt10: Number(document.getElementById('edAmt10').value) || 0,
+    amt8: Number(document.getElementById('edAmt8').value) || 0,
+    invoiceNo: invNo,
+    payment: document.getElementById('edPayment').value,
+    category: document.getElementById('edCategory').value,
+    status: document.getElementById('edStatus').value,
+    memo: document.getElementById('edMemo').value.trim(),
+    splits, fileHash: document.getElementById('edFileHash').value,
+    hasImage: Boolean(currentImageData), updatedAt: new Date().toISOString()
+  };
+
+  if (currentImageData) {
+    const compressedImg = await compressImageDataUrl(currentImageData, 1280, 0.72);
+    await saveImageToDB(id, compressedImg);
+    syncImageToCloud(id, compressedImg);
+  }
+  if (store.length >= 2) {
+    state.storeRules[store] = rec.category;
+    if (/^T\d{13}$/.test(invNo)) state.storeInvoices[store] = invNo;
+  }
+
+  const idx = state.receipts.findIndex(r => r.id === id);
+  if (idx >= 0) {
+    rec.exportedAt = state.receipts[idx].exportedAt || null;
+    state.receipts[idx] = rec;
+    addAuditLog('UPDATE', `${rec.date} ${rec.store} ¥${rec.amount}`);
+  } else {
+    state.receipts.push(rec);
+    addAuditLog('CREATE', `${rec.date} ${rec.store} ¥${rec.amount}`);
+  }
+  saveState(true);
+  populateFYSelect();
+  renderAll();
+  toast('保存しました');
+  if (openNext) openEditor(); else closeEditor();
+}
+
+function deleteCurrentReceipt() {
+  const id = document.getElementById('edId').value;
+  if (!id || !confirm('この領収書を削除しますか？')) return;
+  const r = state.receipts.find(x => x.id === id);
+  state.receipts = state.receipts.filter(x => x.id !== id);
+  deleteImageFromDB(id);
+  addAuditLog('DELETE', `${r?.date || ''} ${r?.store || ''} ¥${r?.amount || 0}`);
+  saveState(true);
+  closeEditor(); renderAll(); toast('削除しました');
+}
+
+// ===== Export CSV / Excel (3 Sheets) / API Webhook =====
+function getExportTargets() {
+  const st = document.getElementById('exportStatusFilter').value;
+  const unexp = document.getElementById('exportUnexportedOnly').value === 'true';
+  return getFilteredReceipts().filter(r => (st === 'all' || r.status === st) && (!unexp || !r.exportedAt))
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+}
+function csvEsc(v) { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function downloadBlob(content, filename, mime) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 200);
+}
+
+let _sjisMap = null;
+function buildShiftJISMap() {
+  if (_sjisMap) return _sjisMap;
+  _sjisMap = new Map();
+  const dec = new TextDecoder('shift_jis');
+  for (let b = 0; b <= 0x7F; b++) _sjisMap.set(String.fromCharCode(b), [b]);
+  for (let b = 0xA1; b <= 0xDF; b++) {
+    const ch = dec.decode(new Uint8Array([b]));
+    if (ch && ch !== '\uFFFD' && !_sjisMap.has(ch)) _sjisMap.set(ch, [b]);
+  }
+  const ranges = [[0x81, 0x9F], [0xE0, 0xEF]];
+  const pair = new Uint8Array(2);
+  for (const [s, e] of ranges) {
+    for (let hi = s; hi <= e; hi++) {
+      pair[0] = hi;
+      for (let lo = 0x40; lo <= 0xFC; lo++) {
+        if (lo === 0x7F) continue;
+        pair[1] = lo;
+        const ch = dec.decode(pair);
+        if (ch && ch !== '\uFFFD' && !_sjisMap.has(ch)) _sjisMap.set(ch, [hi, lo]);
+      }
+    }
+  }
+  return _sjisMap;
+}
+
+function encodeShiftJIS(str) {
+  const map = buildShiftJISMap();
+  const out = [];
+  for (const ch of str) {
+    const bytes = map.get(ch);
+    if (bytes) { for (const b of bytes) out.push(b); }
+    else { out.push(0x3F); } // '?' fallback
+  }
+  return new Uint8Array(out);
+}
+
+function onExportFormatChange() {
+  const fmt = document.getElementById('exportFormat').value;
+  document.getElementById('exportEncoding').value = (fmt === 'yayoi') ? 'sjis' : 'utf8';
+}
+
+function exportCSV() {
+  const fmt = document.getElementById('exportFormat').value;
+  const items = getExportTargets();
+  if (!items.length) { toast('出力対象のデータがありません'); return; }
+  const fyTerm = Number(document.getElementById('fySelect').value);
+  let rows = [];
+
+  if (fmt === 'yayoi') {
+    items.forEach((r, idx) => {
+      const invOk = /^T\d{13}$/.test(r.invoiceNo || '');
+      const lines = (r.splits && r.splits.length) ? r.splits : [{ category: r.category, amount: r.amount }];
+      lines.forEach(ln => {
+        const tax = (r.amt8 > 0 && r.amt10 === 0)
+          ? (invOk ? '課対仕入8%（軽）' : '課対仕入8%（軽）経過80%')
+          : (invOk ? '課対仕入10%' : '課対仕入10%経過80%');
+        rows.push(['2000', idx+1, '', (r.date||'').replace(/-/g,'/'), ln.category, '', '', tax, ln.amount, 0,
+          r.payment||'現金', '', '', '対象外', ln.amount, 0, `${r.store} ${r.memo||''} ${r.invoiceNo||''}`.trim(),
+          '', '', '0', '', '', '', '', 'no']);
+      });
+    });
+  } else if (fmt === 'freee') {
+    rows.push(['収支区分','発生日','取引先','勘定科目','税区分','金額','決済口座','備考','インボイス番号']);
+    items.forEach(r => {
+      const ok = /^T\d{13}$/.test(r.invoiceNo || '');
+      rows.push(['支出', r.date, r.store, r.category, ok ? '課対仕入10%' : '課対仕入10%(控80)', r.amount, r.payment, r.memo, r.invoiceNo]);
+    });
+  } else if (fmt === 'mf') {
+    rows.push(['取引No','取引日','借方勘定科目','借方税区分','借方金額','貸方勘定科目','貸方金額','摘要','インボイス番号']);
+    items.forEach((r, idx) => {
+      const ok = /^T\d{13}$/.test(r.invoiceNo || '');
+      rows.push([idx+1, (r.date||'').replace(/-/g,'/'), r.category, ok ? '課仕 10%' : '課仕 10%（経過80%）', r.amount, r.payment, r.amount, `${r.store} ${r.memo||''}`.trim(), r.invoiceNo]);
+    });
+  } else {
+    rows.push(['会計年度','取引日','伝票ID','店舗・発行元名','借方勘定科目','合計金額','10%対象','8%軽減対象','支払方法','インボイス番号','適格区分','摘要']);
+    items.forEach(r => {
+      const ok = /^T\d{13}$/.test(r.invoiceNo || '');
+      rows.push([`第${calcTermForDate(r.date)}期`, r.date, r.id, r.store, r.category, r.amount, r.amt10, r.amt8, r.payment, r.invoiceNo, ok ? '適格' : '未登録', r.memo]);
+    });
+  }
+
+  const now = new Date().toISOString();
+  items.forEach(r => { r.exportedAt = now; });
+  const rawCsv = rows.map(r => r.map(csvEsc).join(',')).join('\r\n');
+  const enc = document.getElementById('exportEncoding').value;
+  if (enc === 'sjis') {
+    const sjisBytes = encodeShiftJIS(rawCsv);
+    downloadBlob(sjisBytes, `HIRObill_${fmt}_SJIS_第${fyTerm}期_${now.slice(0,10)}.csv`, 'text/csv;charset=shift_jis;');
+  } else {
+    downloadBlob('\uFEFF' + rawCsv, `HIRObill_${fmt}_第${fyTerm}期_${now.slice(0,10)}.csv`, 'text/csv;charset=utf-8;');
+  }
+  addNotification('CSVエクスポート完了', `${fmt}形式 (${enc.toUpperCase()}) ${items.length}件を出力しました`);
+  addAuditLog('EXPORT', `${fmt} CSV [${enc}] (${items.length}件)`);
+  saveState(true); renderAll();
+  toast(`CSV (${enc === 'sjis' ? 'Shift_JIS' : 'UTF-8'}) をダウンロードしました`);
+}
+
+function exportExcel() {
+  const items = getExportTargets();
+  if (!items.length) { toast('出力対象のデータがありません'); return; }
+  const fyTerm = Number(document.getElementById('fySelect').value);
+  const fyInfo = getFiscalYearRange(fyTerm);
+  const xmlEsc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const cell = (v, type='String', style='') => `<Cell${style ? ` ss:StyleID="${style}"` : ''}><Data ss:Type="${type}">${xmlEsc(v)}</Data></Cell>`;
+
+  // Sheet 1: 仕訳明細
+  const closingM = state.company.startMonth === 1 ? 12 : state.company.startMonth - 1;
+  let s1 = `<Row>${cell(`HIRObill 仕訳明細（${state.company.name} / ${fyInfo.label} / ${closingM}月決算）`,'String','title')}</Row>
+    <Row>${cell(`住所: ${state.company.zip ? '〒'+state.company.zip+' ' : ''}${state.company.address || '未設定'} / TEL: ${state.company.phone || '未設定'} / 法人番号: ${state.company.corpNo || '未設定'} / インボイス: ${state.company.invoiceNo || '未設定'}`)}</Row><Row></Row>
+    <Row>${['取引日','店舗・発行元名','勘定科目','合計金額','10%対象','8%軽減対象','支払方法','インボイス番号','摘要'].map(h=>cell(h,'String','head')).join('')}</Row>`;
+  items.forEach(r => {
+    s1 += `<Row>${cell(r.date)}${cell(r.store)}${cell(r.category)}${cell(r.amount,'Number','num')}${cell(r.amt10,'Number','num')}${cell(r.amt8,'Number','num')}${cell(r.payment)}${cell(r.invoiceNo)}${cell(r.memo)}</Row>`;
+  });
+
+  // Sheet 2: 勘定科目別集計
+  const catMap = {};
+  items.forEach(r => { catMap[r.category] = (catMap[r.category] || 0) + Number(r.amount || 0); });
+  let s2 = `<Row>${cell(`勘定科目別 支出集計（${fyInfo.label}）`,'String','title')}</Row><Row></Row>
+    <Row>${cell('勘定科目','String','head')}${cell('合計金額','String','head')}</Row>`;
+  Object.entries(catMap).sort((a,b)=>b[1]-a[1]).forEach(([k,v]) => { s2 += `<Row>${cell(k)}${cell(v,'Number','num')}</Row>`; });
+
+  // Sheet 3: 月別×勘定科目マトリクス
+  const sm = Number(state.company.startMonth) || 4;
+  const months = Array.from({ length: 12 }, (_, i) => ((sm - 1 + i) % 12) + 1);
+  let s3 = `<Row>${cell(`月別×勘定科目 推移マトリクス（${fyInfo.label}）`,'String','title')}</Row><Row></Row>
+    <Row>${cell('勘定科目','String','head')}${months.map(m=>cell(m+'月','String','head')).join('')}${cell('年間合計','String','head')}</Row>`;
+  Object.keys(catMap).forEach(cat => {
+    let rowSum = 0;
+    const cols = months.map(m => {
+      const v = items.filter(r => r.category === cat && Number((r.date||'').split('-')[1]) === m).reduce((s,r)=>s+Number(r.amount||0),0);
+      rowSum += v; return cell(v,'Number','num');
+    }).join('');
+    s3 += `<Row>${cell(cat)}${cols}${cell(rowSum,'Number','num')}</Row>`;
+  });
+
+  const xml = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles>
+    <Style ss:ID="title"><Font ss:Bold="1" ss:Size="13" ss:Color="#0C162E"/></Style>
+    <Style ss:ID="head"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0C162E" ss:Pattern="Solid"/></Style>
+    <Style ss:ID="num"><NumberFormat ss:Format="#,##0"/></Style>
+  </Styles>
+  <Worksheet ss:Name="仕訳明細"><Table>${s1}</Table></Worksheet>
+  <Worksheet ss:Name="勘定科目別集計"><Table>${s2}</Table></Worksheet>
+  <Worksheet ss:Name="月別推移マトリクス"><Table>${s3}</Table></Worksheet>
+</Workbook>`;
+  downloadBlob(xml, `HIRObill_税理士提出台帳_第${fyTerm}期.xls`, 'application/vnd.ms-excel');
+  addAuditLog('EXPORT', `Excel台帳3シート (${items.length}件)`);
+  saveState(true);
+  toast('Excel台帳（3シート）をダウンロードしました');
+}
+
+function saveApiSettings() {
+  state.system.webhookUrl = document.getElementById('cfgWebhookUrl').value.trim();
+  state.system.apiToken = document.getElementById('cfgApiToken').value.trim();
+  saveState(true);
+  toast('API連携設定を保存しました');
+}
+
+async function sendWebhookNow() {
+  const url = document.getElementById('cfgWebhookUrl').value.trim();
+  if (!url) { toast('Webhook送信先URLを入力してください'); return; }
+  const items = getExportTargets();
+  if (!items.length) { toast('送信対象のデータがありません'); return; }
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = document.getElementById('cfgApiToken').value.trim();
+    if (tok) headers['Authorization'] = `Bearer ${tok}`;
+    const res = await fetch(url, {
+      method: 'POST', headers,
+      body: JSON.stringify({ company: state.company, fiscalTerm: Number(document.getElementById('fySelect').value), journals: items })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    addNotification('API送信完了', `${items.length}件の仕訳を送信しました`);
+    addAuditLog('API_SYNC', `Webhook送信 (${items.length}件)`);
+    saveState(true);
+    toast('API送信が完了しました');
+  } catch (e) {
+    toast('API送信エラー: URL・CORS設定を確認してください');
+  }
+}
+
+function exportApiJSON() {
+  const items = getExportTargets();
+  const payload = { version: 'v1', company: state.company, fiscalTerm: Number(document.getElementById('fySelect').value), stores: buildStoreSummary(), journals: items };
+  downloadBlob(JSON.stringify(payload, null, 2), `HIRObill_API_payload_${new Date().toISOString().slice(0,10)}.json`, 'application/json');
+  toast('REST API形式JSONをダウンロードしました');
+}
+
+function exportBackupJSON() {
+  downloadBlob(JSON.stringify(state, null, 2), `HIRObill_backup_${new Date().toISOString().slice(0,10)}.json`, 'application/json');
+  toast('バックアップを保存しました');
+}
+function importBackupJSON(e) {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const obj = JSON.parse(r.result);
+      if (!obj.company || !Array.isArray(obj.receipts)) throw new Error();
+      state = obj; saveState(true); populateFYSelect(); renderAll(); toast('バックアップを復元しました');
+    } catch { toast('読み込みに失敗しました'); }
+  };
+  r.readAsText(file);
+}
+
+// ===== Settings & Notifications =====
+function renderSettings() {
+  document.getElementById('cfgCompany').value = state.company.name || '';
+  document.getElementById('cfgRep').value = state.company.rep || '';
+  document.getElementById('cfgCorpNo').value = state.company.corpNo || '';
+  document.getElementById('cfgInvoice').value = state.company.invoiceNo || '';
+  document.getElementById('cfgZip').value = state.company.zip || '';
+  document.getElementById('cfgPhone').value = state.company.phone || '';
+  document.getElementById('cfgAddress').value = state.company.address || '';
+  document.getElementById('cfgEmail').value = state.company.email || '';
+  document.getElementById('cfgCurrentTerm').value = state.company.currentTerm || 1;
+  const smVal = Number(state.company.startMonth) || 4;
+  document.getElementById('cfgClosingMonth').value = String(smVal === 1 ? 12 : smVal - 1);
+  updateClosingPreview();
+  document.getElementById('cfgFirebaseUrl').value = state.system.firebaseUrl || '';
+  document.getElementById('cfgGeminiKey').value = state.system.geminiKey || '';
+  document.getElementById('cfgPin').value = state.system.pin || 'HIRO2026';
+
+  // User Approval List (Admin only)
+  const users = Object.values(state.users || {});
+  document.getElementById('userApprovalList').innerHTML = users.length ? users.map(u => {
+    const stBadge = u.status === 'approved' ? '<span class="badge badge-ok">承認済</span>'
+      : u.status === 'suspended' ? '<span class="badge badge-warn">停止中</span>'
+      : '<span class="badge badge-gold">承認待ち</span>';
+    const roleVal = u.role || 'member';
+    return `<div class="list-item" style="cursor:default;flex-direction:column;align-items:stretch;gap:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div><strong>${escapeHtml(u.name)}</strong>（${escapeHtml(u.company)}）<div class="hint">ID: ${escapeHtml(u.id)}</div></div>
+        ${stBadge}
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <select onchange="updateUserRole('${escapeHtml(u.id)}', this.value)" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+          <option value="member" ${roleVal === 'member' ? 'selected' : ''}>権限: 一般（登録・編集可）</option>
+          <option value="viewer" ${roleVal === 'viewer' ? 'selected' : ''}>権限: 閲覧専用（税理士等）</option>
+        </select>
+        <button class="btn btn-ok btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','approved')">✓ 承認</button>
+        <button class="btn btn-outline btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','suspended')">⛔ 停止</button>
+        <button class="btn btn-danger btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','delete')">削除</button>
+      </div>
+    </div>`;
+  }).join('') : '<p class="hint">現在、申請中のユーザーはいません。</p>';
+
+  document.getElementById('catTags').innerHTML = state.categories.map(c =>
+    `<span class="badge badge-navy" style="padding:5px 10px;font-size:12px;">${escapeHtml(c)} <a href="javascript:void(0)" onclick="removeCategory('${escapeHtml(c)}')" style="color:var(--danger);margin-left:4px;text-decoration:none;">×</a></span>`
+  ).join('');
+
+  document.getElementById('auditLogList').innerHTML = state.logs.slice(0, 40).map(l =>
+    `<div style="padding:5px 0;border-bottom:1px solid var(--border);"><strong class="num">${l.ts.slice(0,19).replace('T',' ')}</strong> <span class="badge badge-gold">${l.action}</span> [${escapeHtml(l.user||'')}] ${escapeHtml(l.detail)}</div>`
+  ).join('') || '<p class="hint">ログはまだありません。</p>';
+}
+
+function updateClosingPreview() {
+  const cm = Number(document.getElementById('cfgClosingMonth').value) || 3;
+  const sm = cm === 12 ? 1 : cm + 1;
+  const term = Math.max(1, Number(document.getElementById('cfgCurrentTerm').value) || 1);
+  document.getElementById('closingPreviewHint').textContent = `設定プレビュー: 第${term}期（${sm}月1日〜翌年${cm}月末 / ${cm}月決算）`;
+}
+function saveCompanySettings() {
+  state.company.name = document.getElementById('cfgCompany').value.trim() || '株式会社HIROes';
+  state.company.rep = document.getElementById('cfgRep').value.trim();
+  state.company.corpNo = document.getElementById('cfgCorpNo').value.trim();
+  state.company.invoiceNo = document.getElementById('cfgInvoice').value.trim().toUpperCase();
+  state.company.zip = document.getElementById('cfgZip').value.trim();
+  state.company.phone = document.getElementById('cfgPhone').value.trim();
+  state.company.address = document.getElementById('cfgAddress').value.trim();
+  state.company.email = document.getElementById('cfgEmail').value.trim();
+  state.company.currentTerm = Math.max(1, Number(document.getElementById('cfgCurrentTerm').value) || 1);
+  const cm = Number(document.getElementById('cfgClosingMonth').value) || 3;
+  state.company.startMonth = cm === 12 ? 1 : cm + 1;
+  addAuditLog('SETTINGS', `会社マスター更新（第${state.company.currentTerm}期 / ${cm}月決算）`);
+  saveState(true); populateFYSelect(); renderAll();
+  toast('会社マスター・会計年度を保存し、全データを再紐付けしました');
+}
+async function saveSystemSettings() {
+  const pin = document.getElementById('cfgPin').value.trim();
+  if (pin.length < 4) { toast('PINは4文字以上にしてください'); return; }
+  state.system.pin = pin;
+  state.system.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
+  state.system.geminiKey = document.getElementById('cfgGeminiKey').value.trim();
+  addAuditLog('SETTINGS', 'システム設定更新');
+  saveState(true); updateSyncPill();
+  toast('システム設定を保存しました');
+}
+function addCategory() {
+  const name = document.getElementById('newCatName').value.trim();
+  if (!name || state.categories.includes(name)) return;
+  state.categories.push(name); document.getElementById('newCatName').value = '';
+  saveState(true); renderSettings();
+}
+function removeCategory(name) {
+  if (state.categories.length <= 1) return;
+  state.categories = state.categories.filter(c => c !== name);
+  saveState(true); renderSettings();
+}
+function exportAuditLogs() {
+  const csv = '\uFEFF日時,ユーザー,操作種別,詳細\r\n' + state.logs.map(l => [l.ts, l.user, l.action, l.detail].map(csvEsc).join(',')).join('\r\n');
+  downloadBlob(csv, `HIRObill_操作ログ_${new Date().toISOString().slice(0,10)}.csv`, 'text/csv;charset=utf-8;');
+}
+
+function updateNotifBadge() {
+  const unread = (state.notifications || []).filter(n => !n.read).length;
+  const dot = document.getElementById('notifDot');
+  dot.textContent = unread;
+  dot.classList.toggle('show', unread > 0);
+}
+function openNotifModal() {
+  (state.notifications || []).forEach(n => n.read = true);
+  saveState(false); updateNotifBadge();
+  document.getElementById('notifList').innerHTML = (state.notifications || []).length
+    ? state.notifications.map(n => `<div style="padding:8px 0;border-bottom:1px solid var(--border);"><strong>${escapeHtml(n.title)}</strong> <span class="hint num">${n.ts.slice(0,16).replace('T',' ')}</span><div style="font-size:12px;color:var(--muted);">${escapeHtml(n.body)}</div></div>`).join('')
+    : '<p class="hint">通知はありません。</p>';
+  document.getElementById('notifModal').classList.add('open');
+}
+
+function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
+}
+function renderAll() { renderDashboard(); renderList(); renderStores(); }
+
+window.addEventListener('online', () => { updateSyncPill(); syncFromCloud(false); });
+window.addEventListener('offline', updateSyncPill);
+
+(async function init() {
+  await initImgDB();
+  updateSyncPill();
+  if (session) enterApp();
+})();
+</script>
+</body>
+</html>
