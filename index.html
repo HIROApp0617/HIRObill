@@ -803,42 +803,133 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
-const STORAGE_KEY = 'HIROBILL_STATE_V2';
-const SESSION_KEY = 'HIROBILL_SESSION_V2';
+const REGISTRY_KEY = 'HIROBILL_REGISTRY_V3';
+const SYSTEM_CFG_KEY = 'HIROBILL_SYSTEM_CFG_V3';
+const SESSION_KEY = 'HIROBILL_SESSION_V3';
 const DEFAULT_CATEGORIES = [
   '旅費交通費','消耗品費','会議費','交際費','通信費','水道光熱費',
   '新聞図書費','福利厚生費','修繕費','車両費','地代家賃','支払手数料',
   '材料仕入高','外注工賃','雑費'
 ];
 
-let state = loadState();
-let session = loadSession();
-let currentImageData = null;
-let previewAngle = 0;
-let previewZoomed = false;
-
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {}
+function createEmptyUserState(userId = '', name = '', company = '') {
   return {
-    company: { name: '株式会社HIROes', rep: '中井 裕士', corpNo: '', invoiceNo: '', zip: '', address: '', phone: '', email: '', currentTerm: 1, startMonth: 4 },
-    system: {
-      pin: 'HIRO2026',
-      geminiKey: '',
-      firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
-      webhookUrl: '',
-      apiToken: ''
-    },
+    ownerId: userId,
+    company: { name: company || 'マイ経費帳', rep: name || '', corpNo: '', invoiceNo: '', zip: '', address: '', phone: '', email: '', currentTerm: 1, startMonth: 4 },
     categories: [...DEFAULT_CATEGORIES],
     storeRules: { 'セブン':'消耗品費', 'ローソン':'消耗品費', 'タクシー':'旅費交通費', 'ENEOS':'車両費', 'スターバックス':'会議費' },
     storeInvoices: {},
-    users: {}, // { loginId: { id, name, company, pwHash, status: 'pending'|'approved'|'suspended', createdAt } }
     receipts: [],
     notifications: [],
     logs: []
   };
+}
+
+function loadSystemConfig() {
+  try {
+    const raw = localStorage.getItem(SYSTEM_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        pin: parsed.pin || 'HIRO2026',
+        geminiKey: parsed.geminiKey || '',
+        firebaseUrl: parsed.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '',
+        webhookUrl: parsed.webhookUrl || '',
+        apiToken: parsed.apiToken || ''
+      };
+    }
+  } catch (e) {}
+  return {
+    pin: 'HIRO2026',
+    geminiKey: '',
+    firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
+    webhookUrl: '',
+    apiToken: ''
+  };
+}
+
+function saveSystemConfig() {
+  localStorage.setItem(SYSTEM_CFG_KEY, JSON.stringify(sysCfg));
+}
+
+function loadRegistry() {
+  try {
+    const raw = localStorage.getItem(REGISTRY_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      return { users: p.users || {}, logs: Array.isArray(p.logs) ? p.logs : [] };
+    }
+  } catch (e) {}
+  return { users: {}, logs: [] };
+}
+
+function saveRegistryLocal() {
+  localStorage.setItem(REGISTRY_KEY, JSON.stringify(registry));
+}
+
+function getUserStorageKey(userId) {
+  return `HIROBILL_USER_STATE_V3_${userId}`;
+}
+
+function loadUserState(userId) {
+  if (!userId) return createEmptyUserState('');
+  try {
+    const raw = localStorage.getItem(getUserStorageKey(userId));
+    if (raw) {
+      const p = JSON.parse(raw);
+      const base = createEmptyUserState(userId);
+      return {
+        ...base,
+        ...p,
+        ownerId: userId,
+        company: { ...base.company, ...(p.company || {}) },
+        categories: Array.isArray(p.categories) && p.categories.length ? p.categories : [...DEFAULT_CATEGORIES],
+        storeRules: p.storeRules || {},
+        storeInvoices: p.storeInvoices || {},
+        receipts: Array.isArray(p.receipts) ? p.receipts : [],
+        notifications: Array.isArray(p.notifications) ? p.notifications : [],
+        logs: Array.isArray(p.logs) ? p.logs : []
+      };
+    }
+  } catch (e) {}
+  const uInfo = (registry.users && registry.users[userId]) || {};
+  return createEmptyUserState(userId, uInfo.name || '', uInfo.company || '');
+}
+
+function saveUserStateLocal(userId, userStateObj) {
+  if (!userId) return;
+  localStorage.setItem(getUserStorageKey(userId), JSON.stringify({ ...userStateObj, ownerId: userId }));
+}
+
+let sysCfg = loadSystemConfig();
+let registry = loadRegistry();
+let session = loadSession();
+// Active working state for the currently viewed workspace (either logged-in user's own data, or admin's selected user)
+let state = createEmptyUserState('');
+let currentImageData = null;
+let previewAngle = 0;
+let previewZoomed = false;
+
+function getActiveDataOwnerId() {
+  if (!session) return null;
+  if (session.role === 'admin') return session.inspectedUserId || null;
+  return session.id;
+}
+
+function isAdminUser() {
+  return Boolean(session && session.role === 'admin');
+}
+
+function canEditActiveData() {
+  if (!session) return false;
+  if (session.role === 'admin') {
+    return Boolean(session.inspectedUserId && session.adminInspectMode === 'edit');
+  }
+  return true; // Regular approved user always edits their own personal data
+}
+
+function isViewer() {
+  return !canEditActiveData();
 }
 
 function loadSession() {
@@ -851,8 +942,22 @@ function saveSession(s) {
 }
 
 function saveState(pushCloud = true) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  if (pushCloud) pushToCloud();
+  const ownerId = getActiveDataOwnerId();
+  if (ownerId) {
+    saveUserStateLocal(ownerId, state);
+  }
+  saveRegistryLocal();
+  saveSystemConfig();
+  if (pushCloud) {
+    if (session && session.role === 'admin') {
+      pushRegistryToCloud();
+      if (ownerId && canEditActiveData()) {
+        pushUserStateToCloud(ownerId, state);
+      }
+    } else if (ownerId) {
+      pushUserStateToCloud(ownerId, state);
+    }
+  }
 }
 
 async function hashText(str) {
@@ -862,20 +967,26 @@ async function hashText(str) {
 }
 
 function addAuditLog(action, detail) {
-  const who = session ? session.name : 'system';
-  state.logs.unshift({ ts: new Date().toISOString(), user: who, action, detail });
-  if (state.logs.length > 500) state.logs.length = 500;
+  const who = session ? (session.role === 'admin' ? `管理者(${session.adminInspectMode || 'view'})` : `${session.name} [${session.id}]`) : 'system';
+  const entry = { ts: new Date().toISOString(), user: who, action, detail };
+  registry.logs.unshift(entry);
+  if (registry.logs.length > 500) registry.logs.length = 500;
+  if (getActiveDataOwnerId() && Array.isArray(state.logs)) {
+    state.logs.unshift(entry);
+    if (state.logs.length > 300) state.logs.length = 300;
+  }
 }
 
 function addNotification(title, body) {
+  if (!Array.isArray(state.notifications)) state.notifications = [];
   state.notifications.unshift({ id: Date.now(), ts: new Date().toISOString(), title, body, read: false });
   if (state.notifications.length > 50) state.notifications.length = 50;
   updateNotifBadge();
 }
 
-// ===== Firebase Realtime Database Sync (REST API - No SDK required) =====
+// ===== Firebase Realtime Database Sync (User-Isolated Paths + App Approval Registry) =====
 function getFirebaseBase() {
-  const url = (state.system.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '').trim().replace(/\/+$/, '');
+  const url = (sysCfg.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '').trim().replace(/\/+$/, '');
   return url;
 }
 
@@ -891,27 +1002,88 @@ function updateSyncPill() {
   }
 }
 
-async function pushToCloud() {
+async function pushRegistryToCloud() {
   const base = getFirebaseBase();
   if (!base || !navigator.onLine) return;
   try {
-    // Sync shared organization data & user approvals
+    await fetch(`${base}/hirobill_registry.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        users: registry.users || {},
+        logs: (registry.logs || []).slice(0, 200),
+        updatedAt: new Date().toISOString()
+      })
+    });
+  } catch (e) {}
+}
+
+async function pullRegistryFromCloud() {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine) return false;
+  try {
+    const res = await fetch(`${base}/hirobill_registry.json`);
+    if (!res.ok) return false;
+    const reg = await res.json();
+    if (reg) {
+      if (reg.users && typeof reg.users === 'object') registry.users = reg.users;
+      if (Array.isArray(reg.logs)) registry.logs = reg.logs;
+      saveRegistryLocal();
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function pushUserStateToCloud(userId, userStateObj) {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine || !userId) return;
+  try {
     const payload = {
-      company: state.company,
-      categories: state.categories,
-      storeRules: state.storeRules,
-      storeInvoices: state.storeInvoices,
-      users: state.users,
-      receipts: state.receipts,
-      logs: state.logs.slice(0, 200),
+      ownerId: userId,
+      company: userStateObj.company,
+      categories: userStateObj.categories,
+      storeRules: userStateObj.storeRules,
+      storeInvoices: userStateObj.storeInvoices,
+      receipts: userStateObj.receipts,
+      notifications: (userStateObj.notifications || []).slice(0, 50),
+      logs: (userStateObj.logs || []).slice(0, 200),
       updatedAt: new Date().toISOString()
     };
-    await fetch(`${base}/hirobill_data.json`, {
+    await fetch(`${base}/hirobill_users/${encodeURIComponent(userId)}/data.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
   } catch (e) {}
+}
+
+async function pullUserStateFromCloud(userId) {
+  const base = getFirebaseBase();
+  if (!base || !navigator.onLine || !userId) return null;
+  try {
+    const res = await fetch(`${base}/hirobill_users/${encodeURIComponent(userId)}/data.json`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data) return null;
+    const merged = {
+      ...createEmptyUserState(userId),
+      ...data,
+      ownerId: userId,
+      company: { ...createEmptyUserState(userId).company, ...(data.company || {}) },
+      categories: Array.isArray(data.categories) && data.categories.length ? data.categories : [...DEFAULT_CATEGORIES],
+      storeRules: data.storeRules || {},
+      storeInvoices: data.storeInvoices || {},
+      receipts: Array.isArray(data.receipts) ? data.receipts : [],
+      notifications: Array.isArray(data.notifications) ? data.notifications : [],
+      logs: Array.isArray(data.logs) ? data.logs : []
+    };
+    saveUserStateLocal(userId, merged);
+    return merged;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function syncFromCloud(showToast = false) {
@@ -922,22 +1094,23 @@ async function syncFromCloud(showToast = false) {
     return false;
   }
   try {
-    const res = await fetch(`${base}/hirobill_data.json`);
-    if (!res.ok) throw new Error('fetch failed');
-    const data = await res.json();
-    if (data) {
-      if (data.company) state.company = data.company;
-      if (Array.isArray(data.categories)) state.categories = data.categories;
-      if (data.storeRules) state.storeRules = data.storeRules;
-      if (data.storeInvoices) state.storeInvoices = data.storeInvoices;
-      if (data.users) state.users = data.users;
-      if (Array.isArray(data.receipts)) state.receipts = data.receipts;
-      if (Array.isArray(data.logs)) state.logs = data.logs;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      populateFYSelect();
-      renderAll();
-      if (showToast) toast('クラウドから最新データを同期しました');
+    await pullRegistryFromCloud();
+    const ownerId = getActiveDataOwnerId();
+    if (ownerId) {
+      const cloudUserData = await pullUserStateFromCloud(ownerId);
+      if (cloudUserData) {
+        state = cloudUserData;
+      } else {
+        state = loadUserState(ownerId);
+      }
+    } else if (session && session.role === 'admin') {
+      state = createEmptyUserState('');
     }
+    populateFYSelect();
+    renderAll();
+    updateNotifBadge();
+    if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
+    if (showToast) toast('クラウドから最新データを同期しました');
     return true;
   } catch (e) {
     if (showToast) toast('クラウド同期に失敗しました（URL・ルールを確認してください）');
@@ -968,61 +1141,129 @@ async function handleApplyUser() {
   if (!name || !company || !id || pw.length < 4) {
     setAuthMsg('全項目（パスワード4文字以上）を入力してください'); return;
   }
-  await syncFromCloud(false);
-  if (state.users[id]) {
+  await pullRegistryFromCloud();
+  if (registry.users[id]) {
     setAuthMsg('このログインIDはすでに申請または登録されています'); return;
   }
   const pwHash = await hashText(pw);
-  state.users[id] = { id, name, company, pwHash, role: 'member', status: 'pending', createdAt: new Date().toISOString() };
-  addNotification('新規利用申請', `${name}（${company}）から利用申請が届きました`);
-  addAuditLog('APPLY', `利用申請: ${id} (${name})`);
-  saveState(true);
-  setAuthMsg('利用申請を送信しました。管理者の承認後にログインできます。', true);
+  registry.users[id] = { id, name, company, pwHash, status: 'pending', createdAt: new Date().toISOString() };
+  // Initialize empty personal state for this user locally & in their own isolated cloud path
+  const personalInit = createEmptyUserState(id, name, company);
+  personalInit.notifications.unshift({ id: Date.now(), ts: new Date().toISOString(), title: 'アカウント作成完了', body: '承認後、あなた専用の経費アプリとして利用開始できます。', read: false });
+  saveUserStateLocal(id, personalInit);
+  registry.logs.unshift({ ts: new Date().toISOString(), user: id, action: 'APPLY', detail: `アプリ利用申請: ${id} (${name})` });
+  saveRegistryLocal();
+  await pushRegistryToCloud();
+  await pushUserStateToCloud(id, personalInit);
+  setAuthMsg('アプリ利用申請を送信しました。管理者の承認後にログインできます。', true);
 }
 
 async function handleUserLogin() {
   const id = document.getElementById('loginId').value.trim();
   const pw = document.getElementById('loginPw').value.trim();
   if (!id || !pw) { setAuthMsg('IDとパスワードを入力してください'); return; }
-  await syncFromCloud(false);
-  const u = state.users[id];
+  await pullRegistryFromCloud();
+  const u = registry.users[id];
   if (!u) { setAuthMsg('IDが見つかりません。先に「新規利用申請」を行ってください'); return; }
   const pwHash = await hashText(pw);
   if (u.pwHash !== pwHash) { setAuthMsg('パスワードが正しくありません'); return; }
   if (u.status === 'pending') { setAuthMsg('まだ管理者の承認が完了していません'); return; }
   if (u.status === 'suspended') { setAuthMsg('このアカウントは利用停止中です'); return; }
 
-  saveSession({ role: u.role || 'member', id: u.id, name: u.name });
-  addAuditLog('LOGIN', `IDログイン: ${u.id}`);
+  saveSession({ role: 'member', id: u.id, name: u.name });
+  const cloudData = await pullUserStateFromCloud(u.id);
+  state = cloudData || loadUserState(u.id);
+  addAuditLog('LOGIN', `個人ログイン: ${u.id}`);
   saveState(true);
   enterApp();
 }
 
 async function handleAdminLogin() {
   const pin = document.getElementById('adminPinInput').value.trim();
-  if (pin !== state.system.pin) { setAuthMsg('管理者PINが正しくありません'); return; }
-  await syncFromCloud(false);
-  saveSession({ role: 'admin', id: 'admin', name: '管理者' });
-  addAuditLog('LOGIN', '管理者PINでログイン');
-  saveState(true);
+  if (pin !== sysCfg.pin) { setAuthMsg('管理者PINが正しくありません'); return; }
+  await pullRegistryFromCloud();
+  saveSession({ role: 'admin', id: 'admin', name: '管理者', inspectedUserId: null, adminInspectMode: 'view' });
+  state = createEmptyUserState('');
+  registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'LOGIN', detail: '管理者PINでログイン' });
+  saveRegistryLocal();
+  pushRegistryToCloud();
   enterApp();
 }
 
-function isViewer() { return session && session.role === 'viewer'; }
+async function selectAdminInspectedUser(targetUserId) {
+  if (!session || session.role !== 'admin') return;
+  if (!targetUserId) {
+    session.inspectedUserId = null;
+    saveSession(session);
+    state = createEmptyUserState('');
+    populateFYSelect();
+    renderAll();
+    updateNotifBadge();
+    renderSettings();
+    toast('対象ユーザーの選択を解除しました');
+    return;
+  }
+  session.inspectedUserId = targetUserId;
+  if (!session.adminInspectMode) session.adminInspectMode = 'view';
+  saveSession(session);
+  const cloudData = await pullUserStateFromCloud(targetUserId);
+  state = cloudData || loadUserState(targetUserId);
+  applyRoleUI();
+  populateFYSelect();
+  renderAll();
+  updateNotifBadge();
+  renderSettings();
+  const u = registry.users[targetUserId];
+  toast(`「${u ? u.name : targetUserId}」のデータを${session.adminInspectMode === 'edit' ? '編集可能' : '閲覧のみ'}で読み込みました`);
+}
 
-function enterApp() {
-  document.getElementById('authScreen').classList.add('hidden');
-  const roleLabel = session.role === 'admin' ? '管理者' : (session.role === 'viewer' ? '閲覧専用' : '一般');
-  document.getElementById('sidebarUser').textContent = `ログイン中: ${session.name}（${roleLabel}）`;
-  document.getElementById('adminApprovalCard').style.display = session.role === 'admin' ? 'block' : 'none';
+function setAdminInspectMode(mode) {
+  if (!session || session.role !== 'admin') return;
+  session.adminInspectMode = (mode === 'edit') ? 'edit' : 'view';
+  saveSession(session);
+  applyRoleUI();
+  renderSettings();
+  toast(session.adminInspectMode === 'edit' ? '選択中ユーザーのデータを「編集可能」にしました' : '選択中ユーザーのデータを「閲覧のみ」にしました');
+}
 
-  // Apply Viewer (Read-only) restrictions
+function applyRoleUI() {
   const readonly = isViewer();
   ['sideNewBtn', 'heroActions', 'listNewBtn', 'fabNewBtn'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = readonly ? 'none' : '';
   });
+  if (session && session.role === 'admin') {
+    const targetLabel = session.inspectedUserId
+      ? `${registry.users[session.inspectedUserId]?.name || session.inspectedUserId}（${session.adminInspectMode === 'edit' ? '編集可能' : '閲覧のみ'}）`
+      : 'ユーザー未選択';
+    document.getElementById('sidebarUser').textContent = `管理者 | ${targetLabel}`;
+  } else if (session) {
+    document.getElementById('sidebarUser').textContent = `ログイン中: ${session.name}（個人専用）`;
+  }
+}
 
+function enterApp() {
+  document.getElementById('authScreen').classList.add('hidden');
+  const isAdm = session.role === 'admin';
+  document.getElementById('adminApprovalCard').style.display = isAdm ? 'block' : 'none';
+  if (isAdm) {
+    if (session.inspectedUserId) {
+      state = loadUserState(session.inspectedUserId);
+    } else {
+      state = createEmptyUserState('');
+    }
+  } else {
+    state = loadUserState(session.id);
+    pullUserStateFromCloud(session.id).then(d => {
+      if (d && session && session.id === d.ownerId) {
+        state = d;
+        populateFYSelect();
+        renderAll();
+        updateNotifBadge();
+      }
+    });
+  }
+  applyRoleUI();
   populateFYSelect();
   renderAll();
   updateNotifBadge();
@@ -1030,38 +1271,46 @@ function enterApp() {
 }
 
 function logout() {
+  state = createEmptyUserState('');
+  currentImageData = null;
   saveSession(null);
   document.getElementById('authScreen').classList.remove('hidden');
   toast('ログアウトしました');
 }
 
-function updateUserRole(id, role) {
-  if (!state.users[id]) return;
-  state.users[id].role = role;
-  addAuditLog('USER_ROLE', `${id} → ${role}`);
-  saveState(true);
-  toast(`権限を「${role === 'viewer' ? '閲覧専用' : '一般'}」に変更しました`);
-}
-
-function updateUserStatus(id, status) {
-  if (!state.users[id]) return;
+async function updateUserStatus(id, status) {
+  if (!registry.users[id]) return;
   if (status === 'delete') {
-    delete state.users[id];
-    addAuditLog('USER_DEL', `ユーザー削除: ${id}`);
+    delete registry.users[id];
+    if (session && session.role === 'admin' && session.inspectedUserId === id) {
+      session.inspectedUserId = null;
+      saveSession(session);
+      state = createEmptyUserState('');
+    }
+    registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'USER_DEL', detail: `利用アカウント削除: ${id}` });
   } else {
-    state.users[id].status = status;
-    addAuditLog('USER_STATUS', `${id} → ${status}`);
+    registry.users[id].status = status;
+    registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'USER_APPROVAL', detail: `利用承認状態変更: ${id} → ${status}` });
   }
-  saveState(true);
+  saveRegistryLocal();
+  await pushRegistryToCloud();
+  populateFYSelect();
+  renderAll();
   renderSettings();
-  toast('ユーザー状態を更新しました');
+  toast(status === 'approved' ? 'アプリ利用を承認しました' : (status === 'suspended' ? 'アプリ利用を停止しました' : 'アカウントを削除しました'));
 }
 
-// ===== IndexedDB for Receipt Images =====
+// ===== IndexedDB for Receipt Images (Isolated per User ID) =====
 let imgDB = null;
-function initImgDB() {
+let imgDBUserKey = null;
+
+function initImgDB(userId = null) {
+  const targetUser = userId || getActiveDataOwnerId() || 'guest';
+  if (imgDB && imgDBUserKey === targetUser) return Promise.resolve();
+  if (imgDB) { try { imgDB.close(); } catch (e) {} imgDB = null; }
+  imgDBUserKey = targetUser;
   return new Promise((resolve) => {
-    const req = indexedDB.open('HIROBILL_IMAGES_V2', 1);
+    const req = indexedDB.open(`HIROBILL_IMAGES_V3_${targetUser}`, 1);
     req.onupgradeneeded = (e) => {
       if (!e.target.result.objectStoreNames.contains('images')) e.target.result.createObjectStore('images');
     };
@@ -1069,15 +1318,23 @@ function initImgDB() {
     req.onerror = () => resolve();
   });
 }
-function saveImageToDB(id, dataUrl) {
+
+async function saveImageToDB(id, dataUrl) {
+  const ownerId = getActiveDataOwnerId();
+  if (!ownerId || !dataUrl) return;
+  await initImgDB(ownerId);
   return new Promise((resolve) => {
-    if (!imgDB || !dataUrl) return resolve();
+    if (!imgDB) return resolve();
     const tx = imgDB.transaction('images', 'readwrite');
     tx.objectStore('images').put(dataUrl, id);
     tx.oncomplete = resolve; tx.onerror = resolve;
   });
 }
-function getImageFromDB(id) {
+
+async function getImageFromDB(id) {
+  const ownerId = getActiveDataOwnerId();
+  if (!ownerId) return null;
+  await initImgDB(ownerId);
   return new Promise((resolve) => {
     if (!imgDB) return resolve(null);
     const req = imgDB.transaction('images', 'readonly').objectStore('images').get(id);
@@ -1085,11 +1342,15 @@ function getImageFromDB(id) {
     req.onerror = () => resolve(null);
   });
 }
-function deleteImageFromDB(id) {
+
+async function deleteImageFromDB(id) {
+  const ownerId = getActiveDataOwnerId();
+  if (!ownerId) return;
+  await initImgDB(ownerId);
   if (imgDB) imgDB.transaction('images', 'readwrite').objectStore('images').delete(id);
   const base = getFirebaseBase();
-  if (base && navigator.onLine) {
-    fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
+  if (base && navigator.onLine && canEditActiveData()) {
+    fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
   }
 }
 
@@ -1114,11 +1375,12 @@ function compressImageDataUrl(dataUrl, maxDim = 1024, quality = 0.65) {
 }
 
 async function syncImageToCloud(id, dataUrl) {
+  const ownerId = getActiveDataOwnerId();
   const base = getFirebaseBase();
-  if (!base || !navigator.onLine || !dataUrl) return;
+  if (!ownerId || !base || !navigator.onLine || !dataUrl || !canEditActiveData()) return;
   try {
     const compressed = await compressImageDataUrl(dataUrl, 1024, 0.65);
-    await fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`, {
+    await fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dataUrl: compressed, updatedAt: new Date().toISOString() })
@@ -1127,12 +1389,14 @@ async function syncImageToCloud(id, dataUrl) {
 }
 
 async function fetchImageWithCloudFallback(id) {
+  const ownerId = getActiveDataOwnerId();
+  if (!ownerId) return null;
   let local = await getImageFromDB(id);
   if (local) return local;
   const base = getFirebaseBase();
   if (!base || !navigator.onLine) return null;
   try {
-    const res = await fetch(`${base}/hirobill_images/${encodeURIComponent(id)}.json`);
+    const res = await fetch(`${base}/hirobill_users/${encodeURIComponent(ownerId)}/images/${encodeURIComponent(id)}.json`);
     if (!res.ok) return null;
     const obj = await res.json();
     if (obj && obj.dataUrl) {
@@ -1184,8 +1448,8 @@ function switchTab(tab) {
   if (tab === 'stores') renderStores();
   if (tab === 'dashboard') renderDashboard();
   if (tab === 'export') {
-    document.getElementById('cfgWebhookUrl').value = state.system.webhookUrl || '';
-    document.getElementById('cfgApiToken').value = state.system.apiToken || '';
+    document.getElementById('cfgWebhookUrl').value = sysCfg.webhookUrl || '';
+    document.getElementById('cfgApiToken').value = sysCfg.apiToken || '';
   }
 }
 function filterToReview() {
@@ -1511,7 +1775,7 @@ async function runAIOCR() {
   const btn = document.getElementById('ocrBtn');
   btn.disabled = true; btn.textContent = '⏳ AI OCR解析中...';
   try {
-    const apiKey = (state.system.geminiKey || '').trim();
+    const apiKey = (sysCfg.geminiKey || '').trim();
     if (!apiKey) {
       toast('Gemini APIキー未設定（設定画面で入力すると自動読取が有効になります）');
       document.getElementById('edStatus').value = 'review';
@@ -1892,8 +2156,8 @@ function exportExcel() {
 }
 
 function saveApiSettings() {
-  state.system.webhookUrl = document.getElementById('cfgWebhookUrl').value.trim();
-  state.system.apiToken = document.getElementById('cfgApiToken').value.trim();
+  sysCfg.webhookUrl = document.getElementById('cfgWebhookUrl').value.trim();
+  sysCfg.apiToken = document.getElementById('cfgApiToken').value.trim();
   saveState(true);
   toast('API連携設定を保存しました');
 }
@@ -1959,39 +2223,57 @@ function renderSettings() {
   const smVal = Number(state.company.startMonth) || 4;
   document.getElementById('cfgClosingMonth').value = String(smVal === 1 ? 12 : smVal - 1);
   updateClosingPreview();
-  document.getElementById('cfgFirebaseUrl').value = state.system.firebaseUrl || '';
-  document.getElementById('cfgGeminiKey').value = state.system.geminiKey || '';
-  document.getElementById('cfgPin').value = state.system.pin || 'HIRO2026';
+  document.getElementById('cfgFirebaseUrl').value = sysCfg.firebaseUrl || '';
+  document.getElementById('cfgGeminiKey').value = sysCfg.geminiKey || '';
+  document.getElementById('cfgPin').value = sysCfg.pin || 'HIRO2026';
 
-  // User Approval List (Admin only)
-  const users = Object.values(state.users || {});
-  document.getElementById('userApprovalList').innerHTML = users.length ? users.map(u => {
-    const stBadge = u.status === 'approved' ? '<span class="badge badge-ok">承認済</span>'
-      : u.status === 'suspended' ? '<span class="badge badge-warn">停止中</span>'
-      : '<span class="badge badge-gold">承認待ち</span>';
-    const roleVal = u.role || 'member';
+  // Admin: App usage approval only + Target user selector (view-only vs editable for admin)
+  const users = Object.values((registry && registry.users) || {});
+  const approvedUsers = users.filter(u => u.status === 'approved');
+  const selUserId = (session && session.inspectedUserId) || '';
+  const selMode = (session && session.adminInspectMode) || 'view';
+
+  const selectorHtml = `
+    <div style="background:#F8FAFC;border:1.5px solid var(--gold-bright);border-radius:12px;padding:11px;margin-bottom:12px;">
+      <div style="font-size:12px;font-weight:800;color:var(--navy);margin-bottom:6px;">👁️ 表示・操作するユーザー選択（管理者専用・他ユーザー非共有）</div>
+      <div class="form-row-2" style="margin-bottom:6px;">
+        <select onchange="selectAdminInspectedUser(this.value)" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+          <option value="">-- ユーザーを選択 --</option>
+          ${approvedUsers.map(u => `<option value="${escapeHtml(u.id)}" ${u.id === selUserId ? 'selected' : ''}>${escapeHtml(u.name)}（${escapeHtml(u.id)}）</option>`).join('')}
+        </select>
+        <select onchange="setAdminInspectMode(this.value)" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;" ${!selUserId ? 'disabled' : ''}>
+          <option value="view" ${selMode === 'view' ? 'selected' : ''}>管理者操作: 閲覧のみ</option>
+          <option value="edit" ${selMode === 'edit' ? 'selected' : ''}>管理者操作: 編集可能</option>
+        </select>
+      </div>
+      <div class="hint">※各ユーザーのデータは個別に分離されており、他のユーザー同士では見えません。</div>
+    </div>`;
+
+  const listHtml = users.length ? users.map(u => {
+    const stBadge = u.status === 'approved' ? '<span class="badge badge-ok">利用承認済</span>'
+      : u.status === 'suspended' ? '<span class="badge badge-warn">利用停止中</span>'
+      : '<span class="badge badge-gold">利用申請中</span>';
     return `<div class="list-item" style="cursor:default;flex-direction:column;align-items:stretch;gap:6px;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div><strong>${escapeHtml(u.name)}</strong>（${escapeHtml(u.company)}）<div class="hint">ID: ${escapeHtml(u.id)}</div></div>
         ${stBadge}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-        <select onchange="updateUserRole('${escapeHtml(u.id)}', this.value)" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
-          <option value="member" ${roleVal === 'member' ? 'selected' : ''}>権限: 一般（登録・編集可）</option>
-          <option value="viewer" ${roleVal === 'viewer' ? 'selected' : ''}>権限: 閲覧専用（税理士等）</option>
-        </select>
-        <button class="btn btn-ok btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','approved')">✓ 承認</button>
+        <button class="btn btn-ok btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','approved')">✓ アプリ利用を承認</button>
         <button class="btn btn-outline btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','suspended')">⛔ 停止</button>
         <button class="btn btn-danger btn-sm" onclick="updateUserStatus('${escapeHtml(u.id)}','delete')">削除</button>
       </div>
     </div>`;
-  }).join('') : '<p class="hint">現在、申請中のユーザーはいません。</p>';
+  }).join('') : '<p class="hint">現在、利用申請中のユーザーはいません。</p>';
+
+  document.getElementById('userApprovalList').innerHTML = selectorHtml + listHtml;
 
   document.getElementById('catTags').innerHTML = state.categories.map(c =>
     `<span class="badge badge-navy" style="padding:5px 10px;font-size:12px;">${escapeHtml(c)} <a href="javascript:void(0)" onclick="removeCategory('${escapeHtml(c)}')" style="color:var(--danger);margin-left:4px;text-decoration:none;">×</a></span>`
   ).join('');
 
-  document.getElementById('auditLogList').innerHTML = state.logs.slice(0, 40).map(l =>
+  const logSource = (session && session.role === 'admin') ? (registry.logs || []) : (state.logs || []);
+  document.getElementById('auditLogList').innerHTML = logSource.slice(0, 40).map(l =>
     `<div style="padding:5px 0;border-bottom:1px solid var(--border);"><strong class="num">${l.ts.slice(0,19).replace('T',' ')}</strong> <span class="badge badge-gold">${l.action}</span> [${escapeHtml(l.user||'')}] ${escapeHtml(l.detail)}</div>`
   ).join('') || '<p class="hint">ログはまだありません。</p>';
 }
@@ -2021,9 +2303,10 @@ function saveCompanySettings() {
 async function saveSystemSettings() {
   const pin = document.getElementById('cfgPin').value.trim();
   if (pin.length < 4) { toast('PINは4文字以上にしてください'); return; }
-  state.system.pin = pin;
-  state.system.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
-  state.system.geminiKey = document.getElementById('cfgGeminiKey').value.trim();
+  sysCfg.pin = pin;
+  sysCfg.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
+  sysCfg.geminiKey = document.getElementById('cfgGeminiKey').value.trim();
+  saveSystemConfig();
   addAuditLog('SETTINGS', 'システム設定更新');
   saveState(true); updateSyncPill();
   toast('システム設定を保存しました');
@@ -2040,7 +2323,8 @@ function removeCategory(name) {
   saveState(true); renderSettings();
 }
 function exportAuditLogs() {
-  const csv = '\uFEFF日時,ユーザー,操作種別,詳細\r\n' + state.logs.map(l => [l.ts, l.user, l.action, l.detail].map(csvEsc).join(',')).join('\r\n');
+  const logSource = (session && session.role === 'admin') ? (registry.logs || []) : (state.logs || []);
+  const csv = '\uFEFF日時,ユーザー,操作種別,詳細\r\n' + logSource.map(l => [l.ts, l.user, l.action, l.detail].map(csvEsc).join(',')).join('\r\n');
   downloadBlob(csv, `HIRObill_操作ログ_${new Date().toISOString().slice(0,10)}.csv`, 'text/csv;charset=utf-8;');
 }
 
@@ -2072,9 +2356,11 @@ window.addEventListener('online', () => { updateSyncPill(); syncFromCloud(false)
 window.addEventListener('offline', updateSyncPill);
 
 (async function init() {
-  await initImgDB();
   updateSyncPill();
-  if (session) enterApp();
+  if (session) {
+    await initImgDB(getActiveDataOwnerId());
+    enterApp();
+  }
 })();
 </script>
 </body>
