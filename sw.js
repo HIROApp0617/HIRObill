@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hirobill-v2.10.0';
+const CACHE_NAME = 'hirobill-v2.11.0';
 const ASSETS = [
   './',
   './index.html',

@@ -320,6 +320,20 @@
   .batch-row-name { font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .batch-row-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+  /* Bulk Multi-Select Bar in List View */
+  .bulk-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: #FFFBEB; border: 1.5px solid var(--gold-bright); border-radius: 12px;
+    padding: 10px 12px; margin-bottom: 12px;
+  }
+  .bulk-bar.open { display: flex; }
+  .bulk-chk {
+    width: 20px; height: 20px; accent-color: var(--navy); flex-shrink: 0; cursor: pointer;
+  }
+  .list-item.selected {
+    border-color: var(--gold-bright); background: #FFFDF5;
+  }
+
   #toast {
     position: fixed; top: calc(66px + var(--safe-top)); left: 50%; transform: translateX(-50%);
     background: var(--navy); color: #fff; padding: 10px 18px; border-radius: 999px;
@@ -510,9 +524,22 @@
         <div class="card">
           <div class="card-head">
             <h2 class="card-title">領収書・請求書一覧</h2>
-            <div id="listNewBtn" style="display:flex;gap:6px;">
+            <div id="listNewBtn" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="toggleBulkSelectBtn" class="btn btn-outline btn-sm" onclick="toggleListSelectMode()">☑️ 選択削除</button>
               <button class="btn btn-outline btn-sm" onclick="triggerFile()">📁 一括取込</button>
               <button class="btn btn-gold btn-sm" onclick="openEditor()">＋ 新規登録</button>
+            </div>
+          </div>
+          <div id="bulkSelectBar" class="bulk-bar">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong id="bulkSelectedCount" class="num" style="font-size:13px;color:var(--navy);">0件選択中</strong>
+              <button type="button" class="btn btn-outline btn-sm" onclick="selectAllVisibleReceipts()">表示中を全選択</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearSelectedReceipts()">解除</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="bulkConfirmBtn" class="btn btn-ok btn-sm" onclick="bulkConfirmSelectedReceipts()" disabled>✓ 確定済にする</button>
+              <button type="button" id="bulkDeleteBtn" class="btn btn-danger btn-sm" onclick="bulkDeleteSelectedReceipts()" disabled>🗑 選択を削除</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="toggleListSelectMode(false)">終了</button>
             </div>
           </div>
           <div class="form-grid" style="margin-bottom:12px;">
@@ -1038,6 +1065,8 @@ let state = createEmptyUserState('');
 let currentImageData = null;
 let previewAngle = 0;
 let previewZoomed = false;
+let listSelectMode = false;
+let selectedReceiptIds = new Set();
 
 function getActiveDataOwnerId() {
   if (!session) return null;
@@ -1558,6 +1587,8 @@ function enterApp() {
 function logout(reasonMsg = '') {
   state = createEmptyUserState('');
   currentImageData = null;
+  listSelectMode = false;
+  selectedReceiptIds.clear();
   saveSession(null);
   closeEditor();
   const notifModal = document.getElementById('notifModal');
@@ -1911,7 +1942,139 @@ function renderReceiptRow(r) {
   </div>`;
 }
 
-// ===== Render Receipt List =====
+// ===== Render Receipt List & Multi-Select Bulk Delete =====
+let lastRenderedListIds = [];
+
+function getListViewReceipts() {
+  const catSel = document.getElementById('filterCat');
+  const q = (document.getElementById('searchQuery').value || '').toLowerCase();
+  const fc = catSel.value || 'all';
+  const fs = document.getElementById('filterStatus').value || 'all';
+  return getFilteredReceipts().filter(r => {
+    if (fc !== 'all' && r.category !== fc) return false;
+    if (fs !== 'all' && r.status !== fs) return false;
+    if (q && !`${r.store} ${r.memo} ${r.amount} ${r.invoiceNo} ${r.category}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+
+function updateBulkSelectBar() {
+  const bar = document.getElementById('bulkSelectBar');
+  const toggleBtn = document.getElementById('toggleBulkSelectBtn');
+  if (!bar) return;
+  if (isViewer()) {
+    listSelectMode = false;
+    selectedReceiptIds.clear();
+  }
+  bar.classList.toggle('open', listSelectMode);
+  if (toggleBtn) {
+    toggleBtn.textContent = listSelectMode ? '✕ 選択終了' : '☑️ 選択削除';
+  }
+  const cnt = selectedReceiptIds.size;
+  const cntEl = document.getElementById('bulkSelectedCount');
+  if (cntEl) cntEl.textContent = `${cnt}件選択中`;
+  const delBtn = document.getElementById('bulkDeleteBtn');
+  const cfmBtn = document.getElementById('bulkConfirmBtn');
+  if (delBtn) {
+    delBtn.disabled = cnt === 0;
+    delBtn.textContent = cnt > 0 ? `🗑 選択した${cnt}件を削除` : '🗑 選択を削除';
+  }
+  if (cfmBtn) {
+    cfmBtn.disabled = cnt === 0;
+  }
+}
+
+function toggleListSelectMode(forceState = null) {
+  if (isViewer()) { toast('閲覧のみモードのため操作できません'); return; }
+  listSelectMode = (forceState === null) ? !listSelectMode : Boolean(forceState);
+  if (!listSelectMode) selectedReceiptIds.clear();
+  renderList();
+}
+
+function toggleReceiptSelection(id) {
+  if (!listSelectMode) return;
+  if (selectedReceiptIds.has(id)) selectedReceiptIds.delete(id);
+  else selectedReceiptIds.add(id);
+  renderList();
+}
+
+function selectAllVisibleReceipts() {
+  if (!listSelectMode) return;
+  lastRenderedListIds.forEach(id => selectedReceiptIds.add(id));
+  renderList();
+}
+
+function clearSelectedReceipts() {
+  selectedReceiptIds.clear();
+  renderList();
+}
+
+function bulkConfirmSelectedReceipts() {
+  if (isViewer()) { toast('閲覧のみモードのため変更できません'); return; }
+  const ids = [...selectedReceiptIds];
+  if (!ids.length) return;
+  let updated = 0;
+  state.receipts.forEach(r => {
+    if (selectedReceiptIds.has(r.id) && r.status !== 'confirmed') {
+      r.status = 'confirmed';
+      r.updatedAt = new Date().toISOString();
+      updated++;
+    }
+  });
+  if (updated > 0) {
+    addAuditLog('BULK_CONFIRM', `一括確定: ${updated}件`);
+    saveState(true);
+  }
+  selectedReceiptIds.clear();
+  listSelectMode = false;
+  renderAll();
+  toast(`${updated}件を「確定済」にしました`);
+}
+
+function bulkDeleteSelectedReceipts() {
+  if (isViewer()) { toast('閲覧のみモードのため削除できません'); return; }
+  const ids = [...selectedReceiptIds];
+  if (!ids.length) return;
+  if (!confirm(`選択した ${ids.length} 件の領収書と画像を完全に削除しますか？
+（この操作は元に戻せません）`)) return;
+
+  const idSet = new Set(ids);
+  state.receipts = state.receipts.filter(r => !idSet.has(r.id));
+  ids.forEach(id => { deleteImageFromDB(id); });
+  addAuditLog('BULK_DELETE', `一括削除: ${ids.length}件`);
+  saveState(true);
+
+  selectedReceiptIds.clear();
+  listSelectMode = false;
+  populateFYSelect();
+  renderAll();
+  toast(`${ids.length}件の領収書を削除しました`);
+}
+
+function renderListReceiptRow(r) {
+  if (!listSelectMode) return renderReceiptRow(r);
+  const invOk = /^T\d{13}$/.test(r.invoiceNo || '');
+  const checked = selectedReceiptIds.has(r.id);
+  return `<div class="list-item${checked ? ' selected' : ''}" onclick="toggleReceiptSelection('${escapeHtml(r.id)}')">
+    <input type="checkbox" class="bulk-chk" ${checked ? 'checked' : ''} onclick="event.stopPropagation();toggleReceiptSelection('${escapeHtml(r.id)}')" aria-label="選択">
+    <div class="r-thumb">${r.hasImage ? '🖼️' : '🧾'}</div>
+    <div class="r-body">
+      <div class="r-title">${escapeHtml(r.store || '店舗名未入力')}</div>
+      <div class="r-meta">
+        <span class="num">${r.date || '-'}</span>
+        <span class="badge badge-navy">${escapeHtml(r.category || '未分類')}</span>
+        ${invOk ? '<span class="badge badge-ok">適格</span>' : ''}
+        ${r.exportedAt ? '<span class="badge badge-gold">出力済</span>' : ''}
+        ${r.status === 'review' ? '<span class="badge badge-warn">要確認</span>' : ''}
+      </div>
+    </div>
+    <div class="r-right">
+      <div class="r-amt num">¥${Number(r.amount || 0).toLocaleString()}</div>
+      <div style="font-size:10px;color:var(--muted);">${escapeHtml(r.payment || '')}</div>
+    </div>
+  </div>`;
+}
+
 function renderList() {
   const catSel = document.getElementById('filterCat');
   const prev = catSel.value;
@@ -1919,17 +2082,18 @@ function renderList() {
     state.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
   if ([...catSel.options].some(o => o.value === prev)) catSel.value = prev;
 
-  const q = (document.getElementById('searchQuery').value || '').toLowerCase();
-  const fc = catSel.value;
-  const fs = document.getElementById('filterStatus').value;
-  const items = getFilteredReceipts().filter(r => {
-    if (fc !== 'all' && r.category !== fc) return false;
-    if (fs !== 'all' && r.status !== fs) return false;
-    if (q && !`${r.store} ${r.memo} ${r.amount} ${r.invoiceNo} ${r.category}`.toLowerCase().includes(q)) return false;
-    return true;
-  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const items = getListViewReceipts();
+  lastRenderedListIds = items.map(r => r.id);
+  // Drop any selected IDs that no longer exist in state.receipts
+  const existingSet = new Set(state.receipts.map(r => r.id));
+  for (const id of [...selectedReceiptIds]) {
+    if (!existingSet.has(id)) selectedReceiptIds.delete(id);
+  }
+  updateBulkSelectBar();
 
-  document.getElementById('fullList').innerHTML = items.length ? items.map(renderReceiptRow).join('') : '<p class="hint">条件に一致する領収書はありません。</p>';
+  document.getElementById('fullList').innerHTML = items.length
+    ? items.map(renderListReceiptRow).join('')
+    : '<p class="hint">条件に一致する領収書はありません。</p>';
 }
 
 // ===== Render Stores Master (Period + Category Breakdown) =====
