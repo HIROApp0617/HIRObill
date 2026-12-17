@@ -625,11 +625,10 @@
               <div class="field">
                 <label>AI OCRモデル</label>
                 <select id="cfgOcrModel">
-                  <option value="auto">自動（最新モデルを自動選択・おすすめ）</option>
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash（最新・高精度）</option>
-                  <option value="gemini-3.8-pro">Gemini 3.8 Pro（最高精度）</option>
-                  <option value="gemini-3.6-flash">Gemini 3.6 Flash（安定・高速）</option>
-                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（軽量）</option>
+                  <option value="auto">自動（最速モデル優先・おすすめ）</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（爆速・通常レシート向け）</option>
+                  <option value="gemini-3.6-flash">Gemini 3.6 Flash（高速＆高精度）</option>
+                  <option value="gemini-3.8-flash">Gemini 3.8 Flash（高精度・手書き向け）</option>
                 </select>
               </div>
               <div class="field">
@@ -867,6 +866,7 @@ function loadSystemConfig() {
       return {
         geminiKey: parsed.geminiKey || '',
         ocrModel: parsed.ocrModel || 'auto',
+        lastWorkingModel: parsed.lastWorkingModel || '',
         autoOcr: parsed.autoOcr !== false,
         firebaseUrl: parsed.firebaseUrl || window.HIROBILL_DEFAULT_FIREBASE_URL || '',
         webhookUrl: parsed.webhookUrl || '',
@@ -877,6 +877,7 @@ function loadSystemConfig() {
   return {
     geminiKey: '',
     ocrModel: 'auto',
+    lastWorkingModel: '',
     autoOcr: true,
     firebaseUrl: window.HIROBILL_DEFAULT_FIREBASE_URL || '',
     webhookUrl: '',
@@ -2003,25 +2004,46 @@ function toggleZoomPreview() {
   document.getElementById('previewImg').style.transform = `rotate(${previewAngle}deg) scale(${previewZoomed ? 1.7 : 1})`;
 }
 
-// ===== AI OCR (v2.7 High-Accuracy Engine: Image/PDF Optimization + Structured JSON + Multi-Model Fallback) =====
+// ===== AI OCR (v2.8 Turbo Engine: Minimal/Low Thinking + Fast 1100px JPEG + Cached Model + Zero Extra Round-Trips) =====
 function sanitizeApiKey(raw) {
   return String(raw || '').trim().replace(/^["']+|["']+$/g, '').replace(/\s+/g, '');
 }
 
 function getOcrModelList() {
+  // Fastest active Gemini 3.x models first (MINIMAL/LOW thinking supported)
   const fallbackOrder = [
-    'gemini-3.8-flash',
-    'gemini-3.8-pro',
-    'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
-    'gemini-flash-latest',
-    'gemini-2.5-flash'
+    'gemini-3.6-flash',
+    'gemini-3.8-flash',
+    'gemini-flash-latest'
   ];
   const pref = sysCfg.ocrModel || 'auto';
+  const combined = [];
+  const pushUnique = (m) => { if (m && !combined.includes(m)) combined.push(m); };
   if (pref && pref !== 'auto') {
-    return [pref, ...fallbackOrder.filter(m => m !== pref)];
+    pushUnique(pref);
+  } else if (sysCfg.lastWorkingModel) {
+    // Reuse last confirmed fast model directly with 0 extra lookup calls
+    pushUnique(sysCfg.lastWorkingModel);
   }
-  return fallbackOrder;
+  fallbackOrder.forEach(pushUnique);
+  return combined;
+}
+
+function getThinkingConfigForModel(model) {
+  const m = String(model || '').toLowerCase();
+  // Models supporting MINIMAL (near-off thinking -> fastest 1-3 sec OCR)
+  if (/gemini-3\.(5|6)-flash|gemini-3\.1-flash-lite|flash-lite/.test(m) && !/gemini-2\./.test(m)) {
+    return { thinkingLevel: 'MINIMAL', includeThoughts: false };
+  }
+  // Gemini 3.8 / Gemini 4 models (minimum supported level is LOW)
+  if (/gemini-3\.|gemini-4/.test(m)) {
+    return { thinkingLevel: 'LOW', includeThoughts: false };
+  }
+  if (/gemini-2\.5-flash/.test(m)) {
+    return { thinkingBudget: 0 };
+  }
+  return null;
 }
 
 async function discoverAvailableGeminiModels(apiKey) {
@@ -2037,31 +2059,16 @@ async function discoverAvailableGeminiModels(apiKey) {
       .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
       .map(m => String(m.name || '').replace(/^models\//, ''))
       .filter(name => /^gemini/i.test(name) && !/embedding|tts|audio|imagen|veo|robotics|computer-use/i.test(name));
-    // Prefer flash models with highest version numbers first
     usable.sort((a, b) => {
-      const aFlash = /flash/i.test(a) && !/lite/i.test(a) ? 1 : 0;
-      const bFlash = /flash/i.test(b) && !/lite/i.test(b) ? 1 : 0;
-      if (aFlash !== bFlash) return bFlash - aFlash;
+      const aLite = /flash-lite/i.test(a) ? 2 : (/flash/i.test(a) ? 1 : 0);
+      const bLite = /flash-lite/i.test(b) ? 2 : (/flash/i.test(b) ? 1 : 0);
+      if (aLite !== bLite) return bLite - aLite;
       return b.localeCompare(a, undefined, { numeric: true });
     });
-    return usable.slice(0, 6);
+    return usable.slice(0, 5);
   } catch (e) {
     return [];
   }
-}
-
-async function buildCandidateModels(apiKey) {
-  const base = getOcrModelList();
-  const discovered = await discoverAvailableGeminiModels(apiKey);
-  const pref = sysCfg.ocrModel || 'auto';
-  const combined = [];
-  const pushUnique = (m) => { if (m && !combined.includes(m)) combined.push(m); };
-  if (pref && pref !== 'auto') pushUnique(pref);
-  // Put confirmed 3.8-flash first, then live discovered models, then static fallbacks
-  pushUnique('gemini-3.8-flash');
-  discovered.forEach(pushUnique);
-  base.forEach(pushUnique);
-  return combined;
 }
 
 function setOcrStatus(type, msg) {
@@ -2089,7 +2096,6 @@ function normalizeOcrDate(val) {
   if (!s) return '';
   let m = s.match(/(20\d{2})[-/年.]\s*(\d{1,2})[-/月.]\s*(\d{1,2})/);
   if (m) return `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
-  // Japanese era (Reiwa / Heisei)
   m = s.match(/(?:令和|R)\s*(\d{1,2})[-/年.]\s*(\d{1,2})[-/月.]\s*(\d{1,2})/i);
   if (m) {
     const y = 2018 + Number(m[1]);
@@ -2138,7 +2144,8 @@ function prepareOCRPayload(dataUrl, rotateDeg = 0) {
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 1600;
+        // 1100px + quality 0.72 keeps Japanese text & T+13 invoice crisp while cutting 4G upload size by ~70%
+        const maxDim = 1100;
         let w = img.naturalWidth || img.width;
         let h = img.naturalHeight || img.height;
         if (w > maxDim || h > maxDim) {
@@ -2156,7 +2163,7 @@ function prepareOCRPayload(dataUrl, rotateDeg = 0) {
         ctx.translate(canvas.width / 2, canvas.height / 2);
         ctx.rotate((rad * Math.PI) / 180);
         ctx.drawImage(img, -w / 2, -h / 2, w, h);
-        const jpegUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const jpegUrl = canvas.toDataURL('image/jpeg', 0.72);
         resolve({ mimeType: 'image/jpeg', base64: jpegUrl.split(',')[1] });
       } catch (err) {
         const b64 = dataUrl.split(',')[1];
@@ -2171,7 +2178,6 @@ function prepareOCRPayload(dataUrl, rotateDeg = 0) {
 
 function extractResponseText(data) {
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  // Skip thinking parts (thought: true) so we always read the final JSON output
   const nonThought = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('\n').trim();
   if (nonThought) return nonThought;
   return parts.filter(p => typeof p.text === 'string').map(p => p.text).join('\n').trim();
@@ -2180,7 +2186,6 @@ function extractResponseText(data) {
 function parseJsonFromModelText(txt) {
   const cleaned = String(txt || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   try { return JSON.parse(cleaned); } catch (e) {}
-  // Balanced brace extraction fallback
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start >= 0 && end > start) {
@@ -2222,6 +2227,21 @@ async function callGeminiGenerate(apiKey, model, parts, generationConfig) {
   return { ok: res.ok, status: res.status, data };
 }
 
+async function callGeminiWithFastConfig(apiKey, model, parts, responseSchema = null) {
+  const thinkingConfig = getThinkingConfigForModel(model);
+  const cfg = { responseMimeType: 'application/json' };
+  if (responseSchema) cfg.responseSchema = responseSchema;
+  if (thinkingConfig) cfg.thinkingConfig = thinkingConfig;
+
+  let r = await callGeminiGenerate(apiKey, model, parts, cfg);
+  // If 400 due to schema or thinkingConfig incompatibility, retry once cleanly without them
+  if (!r.ok && r.status === 400) {
+    const simpleCfg = { responseMimeType: 'application/json' };
+    r = await callGeminiGenerate(apiKey, model, parts, simpleCfg);
+  }
+  return r;
+}
+
 async function testGeminiApiKey() {
   const inputVal = document.getElementById('cfgGeminiKey').value;
   const apiKey = sanitizeApiKey(inputVal || sysCfg.geminiKey);
@@ -2232,30 +2252,48 @@ async function testGeminiApiKey() {
     resEl.style.color = 'var(--danger)';
     return;
   }
+  // Use currently selected dropdown model for test
+  const selModel = document.getElementById('cfgOcrModel')?.value || 'auto';
+  const prevModel = sysCfg.ocrModel;
+  sysCfg.ocrModel = selModel;
+  if (selModel !== 'auto') sysCfg.lastWorkingModel = '';
+
   btn.disabled = true; btn.textContent = '⏳ 確認中...';
-  resEl.textContent = '接続テスト中...';
+  resEl.textContent = '高速接続テスト中...';
   resEl.style.color = 'var(--muted)';
+  const t0 = performance.now();
   try {
-    const models = await buildCandidateModels(apiKey);
+    let models = getOcrModelList();
     let lastErr = '';
-    for (const model of models) {
-      const r = await callGeminiGenerate(apiKey, model, [{ text: 'Return JSON {"ok":true}' }], {
-        temperature: 0,
-        responseMimeType: 'application/json'
-      });
+    let discoveredTried = false;
+
+    for (let idx = 0; idx < models.length; idx++) {
+      const model = models[idx];
+      const r = await callGeminiWithFastConfig(apiKey, model, [{ text: 'Return {"ok":true}' }]);
       if (r.ok) {
-        resEl.textContent = `✓ 接続成功！（使用モデル: ${model}）そのまま「システム設定を保存」を押してください。`;
+        const sec = ((performance.now() - t0) / 1000).toFixed(1);
+        sysCfg.lastWorkingModel = model;
+        saveSystemConfig();
+        resEl.textContent = `✓ 接続成功！（${sec}秒 / 使用モデル: ${model}）そのまま「システム設定を保存」を押してください。`;
         resEl.style.color = 'var(--success)';
-        toast(`API接続OK（${model}）`);
+        toast(`API接続OK（${sec}秒 / ${model}）`);
         return;
       }
       const msg = r.data?.error?.message || '';
       lastErr = formatGeminiError(r.status, msg);
       if (r.status === 401 || r.status === 403) break;
+      // Only query ListModels if static models fail with 404
+      if (r.status === 404 && !discoveredTried && idx === models.length - 1) {
+        discoveredTried = true;
+        const found = await discoverAvailableGeminiModels(apiKey);
+        found.forEach(m => { if (!models.includes(m)) models.push(m); });
+      }
     }
+    sysCfg.ocrModel = prevModel;
     resEl.textContent = '✕ ' + (lastErr || '接続できませんでした');
     resEl.style.color = 'var(--danger)';
   } catch (e) {
+    sysCfg.ocrModel = prevModel;
     resEl.textContent = '✕ 通信エラー: ネットワーク接続を確認してください';
     resEl.style.color = 'var(--danger)';
   } finally {
@@ -2269,8 +2307,9 @@ async function runAIOCR() {
     return;
   }
   const btn = document.getElementById('ocrBtn');
-  btn.disabled = true; btn.textContent = '⏳ AI OCR解析中...';
-  setOcrStatus('info', '⏳ 画像を最適化してAIで高精度読み取りしています...');
+  btn.disabled = true; btn.textContent = '⚡ 高速AI読み取り中...';
+  setOcrStatus('info', '⚡ 画像を軽量化して高速読み取りしています...');
+  const t0 = performance.now();
   try {
     const apiKey = sanitizeApiKey(sysCfg.geminiKey);
     if (!apiKey) {
@@ -2281,20 +2320,18 @@ async function runAIOCR() {
     }
 
     const payload = await prepareOCRPayload(currentImageData, previewAngle);
-    const catList = state.categories.join(' / ');
-    const prompt = `あなたは日本の経理・税務に精通した高精度レシート・領収書・請求書OCRエンジンです。
-添付された領収書または請求書を隅々まで精読し、次のルールに従って正確にJSONで抽出してください。
-
-【抽出ルール】
-1. date: 取引日・発行日を西暦 YYYY-MM-DD 形式で出力。和暦は西暦に変換（例: 令和6年=2024, 令和7年=2025, 令和8年=2026, R8.12.17=2026-12-17）。読めない場合は空文字 ""。
-2. store: 店舗名・会社名・発行元名（支店名があれば含める）。ロゴや上部見出し・スタンプも確認すること。
-3. amount: 支払合計金額（税込の最終合計。「合計」「お買上計」「領収金額」「ご請求金額」を採用し、「小計」「お預り」「お釣り」は絶対に採用しない）。半角整数。
-4. amt10: 消費税10%対象額（税込、半角整数）。8%軽減税率の記載がない場合は amount と同額にする。
-5. amt8: 消費税8%軽減税率対象額（税込、半角整数。「8%対象」「軽」「※」印の食料品など）。なければ 0。amt10 + amt8 が amount と一致するように整合性を取ること。
-6. invoiceNo: 適格請求書発行事業者登録番号（"T" + 半角数字13桁、ハイフン無し）。見当たらない場合は空文字 ""。
-7. payment: 支払方法を次の中から最も近い1つを選択：現金 / クレジットカード / 普通預金 / 未払金 / 事業主借 / 立替金（カード・電子マネー・QR決済は「クレジットカード」、銀行振込は「普通預金」、請求書払いは「未払金」、不明なら「現金」）。
-8. category: 次の勘定科目一覧から最も適切な1つを厳密に選んで出力：${catList}
-9. memo: 購入した主な品目・内容の簡潔な要約（30文字以内）。`;
+    const catList = state.categories.join('|');
+    // Concise, high-precision prompt for lowest latency
+    const prompt = `日本の領収書・請求書からJSON抽出。
+- date: 西暦YYYY-MM-DD(和暦変換: R6=2024,R7=2025,R8=2026。不明は"")
+- store: 店舗/発行元名
+- amount: 最終支払合計(税込整数。小計・お預り・お釣りは除外)
+- amt10: 10%税込対象額(整数。8%記載なければamountと同額)
+- amt8: 8%軽減税込対象額(整数。なければ0。amt10+amt8=amount)
+- invoiceNo: T+数字13桁(ハイフン無。なければ"")
+- payment: 現金|クレジットカード|普通預金|未払金|事業主借|立替金
+- category: ${catList} から1つ
+- memo: 品目要約(20字以内)`;
 
     const responseSchema = {
       type: 'OBJECT',
@@ -2317,30 +2354,25 @@ async function runAIOCR() {
       { text: prompt }
     ];
 
-    const models = await buildCandidateModels(apiKey);
+    let models = getOcrModelList();
     let parsed = null;
     let usedModel = '';
     let lastErrorText = '';
+    let discoveredTried = false;
 
-    for (const model of models) {
-      setOcrStatus('info', `⏳ AI読み取り中（${model}）...`);
-      let r = await callGeminiGenerate(apiKey, model, parts, {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema
-      });
-      // If schema rejected with 400, retry same model with plain JSON mode
-      if (!r.ok && r.status === 400) {
-        r = await callGeminiGenerate(apiKey, model, parts, {
-          temperature: 0.1,
-          responseMimeType: 'application/json'
-        });
-      }
+    for (let idx = 0; idx < models.length; idx++) {
+      const model = models[idx];
+      setOcrStatus('info', `⚡ AI読み取り中（${model}）...`);
+      const r = await callGeminiWithFastConfig(apiKey, model, parts, responseSchema);
       if (r.ok) {
         const txt = extractResponseText(r.data);
         try {
           parsed = parseJsonFromModelText(txt);
           usedModel = model;
+          if (sysCfg.lastWorkingModel !== model) {
+            sysCfg.lastWorkingModel = model;
+            saveSystemConfig();
+          }
           break;
         } catch (parseErr) {
           lastErrorText = `解析結果の形式エラー（${model}）`;
@@ -2349,15 +2381,22 @@ async function runAIOCR() {
       }
       const apiMsg = r.data?.error?.message || '';
       lastErrorText = formatGeminiError(r.status, apiMsg);
-      // Auth/permission errors won't be fixed by trying another model
       if (r.status === 401 || r.status === 403) break;
+      if (r.status === 404 && sysCfg.lastWorkingModel === model) {
+        sysCfg.lastWorkingModel = '';
+        saveSystemConfig();
+      }
+      if (r.status === 404 && !discoveredTried && idx === models.length - 1) {
+        discoveredTried = true;
+        const found = await discoverAvailableGeminiModels(apiKey);
+        found.forEach(m => { if (!models.includes(m)) models.push(m); });
+      }
     }
 
     if (!parsed) {
       throw new Error(lastErrorText || '読み取り結果を取得できませんでした');
     }
 
-    // Sanitize & reconcile extracted values
     const date = normalizeOcrDate(parsed.date);
     const store = String(parsed.store || '').trim();
     let amount = parseOcrAmount(parsed.amount);
@@ -2377,7 +2416,6 @@ async function runAIOCR() {
     let category = state.categories.includes(parsed.category) ? parsed.category : '';
     const memo = String(parsed.memo || '').trim();
 
-    // Cross-check user's learned store master for even higher accuracy
     if (store) {
       if (!invoiceNo && state.storeInvoices && state.storeInvoices[store]) {
         invoiceNo = state.storeInvoices[store];
@@ -2400,6 +2438,7 @@ async function runAIOCR() {
     if (category) document.getElementById('edCategory').value = category;
     if (memo) document.getElementById('edMemo').value = memo;
 
+    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
     const missingFields = [];
     if (!date) missingFields.push('取引日');
     if (!store) missingFields.push('店舗名');
@@ -2407,15 +2446,15 @@ async function runAIOCR() {
 
     if (missingFields.length) {
       document.getElementById('edStatus').value = 'review';
-      setOcrStatus('err', `⚠️ 一部読み取れませんでした（${missingFields.join('・')}）。内容を確認して補完してください。（${usedModel}）`);
+      setOcrStatus('err', `⚠️ 一部読み取れませんでした（${missingFields.join('・')}）。補完してください（${elapsedSec}秒 / ${usedModel}）`);
     } else {
       document.getElementById('edStatus').value = 'confirmed';
-      setOcrStatus('ok', `✓ 読み取り完了（${usedModel}）: ${store} / ¥${amount.toLocaleString()}${invoiceNo ? ' / 適格番号あり' : ''}`);
+      setOcrStatus('ok', `✓ 読み取り完了（${elapsedSec}秒 / ${usedModel}）: ${store} / ¥${amount.toLocaleString()}${invoiceNo ? ' / 適格番号あり' : ''}`);
     }
 
     updateTermHint(); validateInvoiceField();
     addNotification('AI OCR解析完了', `${store || '領収書'} ¥${amount.toLocaleString()}`);
-    toast(missingFields.length ? `一部要確認: ${missingFields.join('・')}` : 'AI OCRで高精度抽出しました');
+    toast(missingFields.length ? `一部要確認: ${missingFields.join('・')}` : `読み取り完了（${elapsedSec}秒）`);
   } catch (e) {
     const reason = (e && e.message) ? e.message : '通信または解析エラー';
     setOcrStatus('err', `✕ OCRエラー: ${reason}（画像が横向きなら回転して再読取、または設定の「接続テスト」をご確認ください）`);
@@ -2925,8 +2964,13 @@ function saveCompanySettings() {
   toast('会社マスター・会計年度を保存し、全データを再紐付けしました');
 }
 async function saveSystemSettings() {
-  sysCfg.geminiKey = sanitizeApiKey(document.getElementById('cfgGeminiKey').value);
-  sysCfg.ocrModel = document.getElementById('cfgOcrModel').value || 'auto';
+  const newKey = sanitizeApiKey(document.getElementById('cfgGeminiKey').value);
+  const newModel = document.getElementById('cfgOcrModel').value || 'auto';
+  if (newKey !== sysCfg.geminiKey || newModel !== sysCfg.ocrModel) {
+    sysCfg.lastWorkingModel = '';
+  }
+  sysCfg.geminiKey = newKey;
+  sysCfg.ocrModel = newModel;
   sysCfg.autoOcr = document.getElementById('cfgAutoOcr').value !== 'false';
   if (isAdminUser()) {
     sysCfg.firebaseUrl = document.getElementById('cfgFirebaseUrl').value.trim();
