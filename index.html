@@ -809,6 +809,7 @@ const REGISTRY_KEY = 'HIROBILL_REGISTRY_V4';
 const SYSTEM_CFG_KEY = 'HIROBILL_SYSTEM_CFG_V4';
 const SESSION_KEY = 'HIROBILL_SESSION_V4';
 const DEFAULT_ADMIN_PIN_HASH = '4b6e78e10c907e20f81d355d28cd4c017b8a42ab776545e35690653b9bd170a8';
+const ADMIN_OWNER_ID = 'admin';
 const DEFAULT_CATEGORIES = [
   '旅費交通費','消耗品費','会議費','交際費','通信費','水道光熱費',
   '新聞図書費','福利厚生費','修繕費','車両費','地代家賃','支払手数料',
@@ -816,9 +817,14 @@ const DEFAULT_CATEGORIES = [
 ];
 
 function createEmptyUserState(userId = '', name = '', company = '') {
+  const isAdminSpace = (userId === ADMIN_OWNER_ID);
   return {
     ownerId: userId,
-    company: { name: company || 'マイ経費帳', rep: name || '', corpNo: '', invoiceNo: '', zip: '', address: '', phone: '', email: '', currentTerm: 1, startMonth: 4 },
+    company: {
+      name: company || (isAdminSpace ? '株式会社HIROes' : 'マイ経費帳'),
+      rep: name || (isAdminSpace ? '中井 裕士' : ''),
+      corpNo: '', invoiceNo: '', zip: '', address: '', phone: '', email: '', currentTerm: 1, startMonth: 4
+    },
     categories: [...DEFAULT_CATEGORIES],
     storeRules: { 'セブン':'消耗品費', 'ローソン':'消耗品費', 'タクシー':'旅費交通費', 'ENEOS':'車両費', 'スターバックス':'会議費' },
     storeInvoices: {},
@@ -916,7 +922,7 @@ let previewZoomed = false;
 
 function getActiveDataOwnerId() {
   if (!session) return null;
-  if (session.role === 'admin') return session.inspectedUserId || null;
+  if (session.role === 'admin') return session.inspectedUserId || ADMIN_OWNER_ID;
   return session.id;
 }
 
@@ -927,7 +933,9 @@ function isAdminUser() {
 function canEditActiveData() {
   if (!session) return false;
   if (session.role === 'admin') {
-    return Boolean(session.inspectedUserId && session.adminInspectMode === 'edit');
+    // Admin using own ledger (no other user selected) ALWAYS has full edit permissions
+    if (!session.inspectedUserId) return true;
+    return session.adminInspectMode === 'edit';
   }
   return true;
 }
@@ -972,7 +980,7 @@ async function hashText(str) {
 }
 
 function addAuditLog(action, detail) {
-  const who = session ? (session.role === 'admin' ? `管理者(${session.adminInspectMode || 'view'})` : `${session.name} [${session.id}]`) : 'system';
+  const who = session ? (session.role === 'admin' ? (session.inspectedUserId ? `管理者(${session.adminInspectMode || 'view'}:${session.inspectedUserId})` : '管理者(自分)') : `${session.name} [${session.id}]`) : 'system';
   const entry = { ts: new Date().toISOString(), user: who, action, detail };
   registry.logs.unshift(entry);
   if (registry.logs.length > 500) registry.logs.length = 500;
@@ -1147,6 +1155,11 @@ async function syncFromCloud(showToast = false) {
   try {
     const regOk = await pullRegistryFromCloud();
     if (regOk && !verifyMemberSessionStillApproved()) return false;
+    if (session && session.role === 'admin' && session.inspectedUserId && !(registry.users && registry.users[session.inspectedUserId])) {
+      session.inspectedUserId = null;
+      saveSession(session);
+      applyRoleUI();
+    }
     const ownerId = getActiveDataOwnerId();
     if (ownerId) {
       const cloudUserData = await pullUserStateFromCloud(ownerId);
@@ -1155,8 +1168,6 @@ async function syncFromCloud(showToast = false) {
       } else {
         state = loadUserState(ownerId);
       }
-    } else if (session && session.role === 'admin') {
-      state = createEmptyUserState('');
     }
     populateFYSelect();
     renderAll();
@@ -1225,6 +1236,9 @@ async function handleApplyUser() {
   if (!/^[a-zA-Z0-9_-]{3,32}$/.test(id)) {
     setAuthMsg('ログインIDは半角英数字と「-」「_」のみ（3〜32文字・ドットや記号不可）で入力してください'); return;
   }
+  if (id.toLowerCase() === 'admin' || id.toLowerCase() === 'administrator') {
+    setAuthMsg('そのログインIDは管理者専用のため使用できません。別のIDを入力してください'); return;
+  }
   const btn = document.getElementById('applySubmitBtn');
   btn.disabled = true; btn.textContent = '⏳ 申請を送信中...';
   setAuthMsg('');
@@ -1277,6 +1291,7 @@ async function handleUserLogin() {
     if (u.status === 'suspended') { setAuthMsg('このアカウントは利用停止中です'); return; }
 
     saveSession({ role: 'member', id: u.id, name: u.name });
+    await initImgDB(u.id);
     const cloudData = await pullUserStateFromCloud(u.id);
     state = cloudData || loadUserState(u.id);
     addAuditLog('LOGIN', `個人ログイン: ${u.id}`);
@@ -1298,7 +1313,9 @@ async function handleAdminLogin() {
     const expectedHash = registry.adminPinHash || DEFAULT_ADMIN_PIN_HASH;
     if (enteredHash !== expectedHash) { setAuthMsg('管理者PINが正しくありません'); return; }
     saveSession({ role: 'admin', id: 'admin', name: '管理者', inspectedUserId: null, adminInspectMode: 'view' });
-    state = createEmptyUserState('');
+    await initImgDB(ADMIN_OWNER_ID);
+    const adminCloudData = await pullUserStateFromCloud(ADMIN_OWNER_ID);
+    state = adminCloudData || loadUserState(ADMIN_OWNER_ID);
     registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'LOGIN', detail: '管理者PINでログイン' });
     saveRegistryLocal();
     pushRegistryLogsToCloud();
@@ -1316,17 +1333,21 @@ async function selectAdminInspectedUser(targetUserId) {
   if (!targetUserId) {
     session.inspectedUserId = null;
     saveSession(session);
-    state = createEmptyUserState('');
+    await initImgDB(ADMIN_OWNER_ID);
+    const adminCloud = await pullUserStateFromCloud(ADMIN_OWNER_ID);
+    state = adminCloud || loadUserState(ADMIN_OWNER_ID);
+    applyRoleUI();
     populateFYSelect();
     renderAll();
     updateNotifBadge();
     renderSettings();
-    toast('対象ユーザーの選択を解除しました');
+    toast('自分の経費帳（管理者・編集可能）に切り替えました');
     return;
   }
   session.inspectedUserId = targetUserId;
   if (!session.adminInspectMode) session.adminInspectMode = 'view';
   saveSession(session);
+  await initImgDB(targetUserId);
   const cloudData = await pullUserStateFromCloud(targetUserId);
   state = cloudData || loadUserState(targetUserId);
   applyRoleUI();
@@ -1343,6 +1364,7 @@ function setAdminInspectMode(mode) {
   session.adminInspectMode = (mode === 'edit') ? 'edit' : 'view';
   saveSession(session);
   applyRoleUI();
+  renderDashboard();
   renderSettings();
   toast(session.adminInspectMode === 'edit' ? '選択中ユーザーのデータを「編集可能」にしました' : '選択中ユーザーのデータを「閲覧のみ」にしました');
 }
@@ -1356,7 +1378,7 @@ function applyRoleUI() {
   if (session && session.role === 'admin') {
     const targetLabel = session.inspectedUserId
       ? `${registry.users[session.inspectedUserId]?.name || session.inspectedUserId}（${session.adminInspectMode === 'edit' ? '編集可能' : '閲覧のみ'}）`
-      : 'ユーザー未選択';
+      : '自分の経費帳（編集可）';
     document.getElementById('sidebarUser').textContent = `管理者 | ${targetLabel}`;
   } else if (session) {
     document.getElementById('sidebarUser').textContent = `ログイン中: ${session.name}（個人専用）`;
@@ -1370,22 +1392,24 @@ function enterApp() {
   document.getElementById('cfgFirebaseField').style.display = isAdm ? 'block' : 'none';
   document.getElementById('cfgPinField').style.display = isAdm ? 'block' : 'none';
   if (isAdm) {
-    if (session.inspectedUserId) {
-      state = loadUserState(session.inspectedUserId);
-    } else {
-      state = createEmptyUserState('');
-    }
+    const activeOwner = getActiveDataOwnerId() || ADMIN_OWNER_ID;
+    state = loadUserState(activeOwner);
     pullRegistryFromCloud().then(() => {
       if (session && session.role === 'admin') {
-        if (session.inspectedUserId) {
-          pullUserStateFromCloud(session.inspectedUserId).then(d => {
-            if (d && session && session.inspectedUserId === d.ownerId) {
-              state = d;
-              populateFYSelect();
-              renderAll();
-            }
-          });
+        if (session.inspectedUserId && !(registry.users && registry.users[session.inspectedUserId])) {
+          session.inspectedUserId = null;
+          saveSession(session);
+          applyRoleUI();
         }
+        const targetOwner = getActiveDataOwnerId() || ADMIN_OWNER_ID;
+        pullUserStateFromCloud(targetOwner).then(d => {
+          if (d && session && getActiveDataOwnerId() === d.ownerId) {
+            state = d;
+            populateFYSelect();
+            renderAll();
+            updateNotifBadge();
+          }
+        });
         if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
       }
     });
@@ -1443,7 +1467,8 @@ async function updateUserStatus(id, status) {
     if (session && session.role === 'admin' && session.inspectedUserId === id) {
       session.inspectedUserId = null;
       saveSession(session);
-      state = createEmptyUserState('');
+      await initImgDB(ADMIN_OWNER_ID);
+      state = (await pullUserStateFromCloud(ADMIN_OWNER_ID)) || loadUserState(ADMIN_OWNER_ID);
     }
     registry.logs.unshift({ ts: new Date().toISOString(), user: 'admin', action: 'USER_DEL', detail: `利用アカウント削除: ${id}` });
   } else {
@@ -1642,9 +1667,13 @@ function getFilteredReceipts() {
 
 // ===== Render Dashboard =====
 function renderDashboard() {
-  document.getElementById('headerCompany').textContent = (session && session.role === 'admin' && !session.inspectedUserId)
-    ? '管理者モード（設定からユーザー承認・選択）'
-    : (state.company.name || '会社未設定');
+  if (session && session.role === 'admin' && session.inspectedUserId) {
+    const uName = (registry.users && registry.users[session.inspectedUserId]?.name) || session.inspectedUserId;
+    const modeTxt = session.adminInspectMode === 'edit' ? '編集可能' : '閲覧のみ';
+    document.getElementById('headerCompany').textContent = `表示中: ${uName}（${modeTxt}）`;
+  } else {
+    document.getElementById('headerCompany').textContent = state.company.name || '株式会社HIROes';
+  }
   const items = getFilteredReceipts();
   const total = items.reduce((s, r) => s + Number(r.amount || 0), 0);
   const reviewCnt = items.filter(r => r.status === 'review').length;
@@ -2403,18 +2432,20 @@ function renderSettings() {
 
   const selectorHtml = `
     <div style="background:#F8FAFC;border:1.5px solid var(--gold-bright);border-radius:12px;padding:11px;margin-bottom:12px;">
-      <div style="font-size:12px;font-weight:800;color:var(--navy);margin-bottom:6px;">👁️ 表示・操作するユーザー選択（管理者専用・他ユーザー非共有）</div>
+      <div style="font-size:12px;font-weight:800;color:var(--navy);margin-bottom:6px;">👁️ 表示・操作する帳簿の切替（管理者専用）</div>
       <div class="form-row-2" style="margin-bottom:6px;">
         <select onchange="selectAdminInspectedUser(this.value)" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
-          <option value="">-- ユーザーを選択 --</option>
+          <option value="" ${!selUserId ? 'selected' : ''}>自分の経費帳（管理者）</option>
           ${approvedUsers.map(u => `<option value="${escapeHtml(u.id)}" ${u.id === selUserId ? 'selected' : ''}>${escapeHtml(u.name)}（${escapeHtml(u.id)}）</option>`).join('')}
         </select>
         <select onchange="setAdminInspectMode(this.value)" style="padding:7px;border:1px solid var(--border);border-radius:8px;font-size:12px;" ${!selUserId ? 'disabled' : ''}>
-          <option value="view" ${selMode === 'view' ? 'selected' : ''}>管理者操作: 閲覧のみ</option>
-          <option value="edit" ${selMode === 'edit' ? 'selected' : ''}>管理者操作: 編集可能</option>
+          ${!selUserId
+            ? '<option value="edit" selected>自分専用: フル編集可能</option>'
+            : `<option value="view" ${selMode === 'view' ? 'selected' : ''}>他ユーザー操作: 閲覧のみ</option><option value="edit" ${selMode === 'edit' ? 'selected' : ''}>他ユーザー操作: 編集可能</option>`
+          }
         </select>
       </div>
-      <div class="hint">※各ユーザーのデータは個別に分離されており、他のユーザー同士では見えません。</div>
+      <div class="hint">※通常は「自分の経費帳（管理者）」のまま登録・編集できます。各ユーザーのデータは完全分離されており、ユーザー同士では共有されません。</div>
     </div>`;
 
   const listHtml = users.length ? users.map(u => {
